@@ -283,10 +283,10 @@ if ($method === 'POST') {
     if (array_key_exists('admin_password', $body)) {
         $newPassword = $body['admin_password'];
         if (!is_string($newPassword)
-            || preg_match('/^[A-Za-z0-9]{12,64}$/D', $newPassword) !== 1) {
+            || preg_match('/^[A-Za-z0-9]{6,64}$/D', $newPassword) !== 1) {
             http_response_code(400);
             echo json_encode([
-                'error' => 'password must use 12 to 64 letters or numbers',
+                'error' => 'password must use 6 to 64 letters or numbers',
             ]);
             exit;
         }

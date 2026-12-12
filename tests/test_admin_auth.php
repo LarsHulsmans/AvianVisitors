@@ -102,9 +102,9 @@ check(avian_admin_password_is_supported('a', 1), 'one-byte migrated credential r
 check(avian_admin_password_is_supported('quoted! safe', 1), 'printable migrated credential remains supported');
 check(avian_admin_password_is_supported('mésange!', 1), 'UTF-8 migrated credential remains supported');
 check(!avian_admin_password_is_supported("bad\nvalue", 1), 'line break is rejected');
-check(!avian_admin_password_is_supported('shortvalue1', 12), 'new credential below 12 characters is rejected');
-check(avian_admin_password_is_supported('TwelveChars12', 12), 'new alphanumeric credential is accepted');
-check(!avian_admin_password_is_supported('Twelve!Chars', 12), 'new punctuation credential is rejected');
+check(!avian_admin_password_is_supported('shrt1', 6), 'new credential below 6 characters is rejected');
+check(avian_admin_password_is_supported('Sixch1', 6), 'new alphanumeric credential is accepted');
+check(!avian_admin_password_is_supported('Six!ch', 6), 'new punctuation credential is rejected');
 
 $action = request([
     'REQUEST_METHOD' => 'POST',

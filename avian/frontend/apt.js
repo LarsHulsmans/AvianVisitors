@@ -7907,10 +7907,10 @@
       + '  <p class="lan-auth-status" data-lan-auth-status role="status" aria-live="polite" aria-atomic="true"></p>'
       + (canChangePassword
         ? '  <form id="passwordChangeForm" class="password-change-form" data-password-change-form hidden>'
-          + '    <span class="hint">New password: 12 to 64 letters or numbers.</span>'
+          + '    <span class="hint">New password: 6 to 64 letters or numbers.</span>'
           + '    <label>Current password<input type="password" data-password-current autocomplete="current-password" minlength="1" maxlength="64" required></label>'
-          + '    <label>New password<input type="password" data-password-new autocomplete="new-password" minlength="12" maxlength="64" pattern="[A-Za-z0-9]+" required></label>'
-          + '    <label>Confirm new password<input type="password" data-password-confirm autocomplete="new-password" minlength="12" maxlength="64" pattern="[A-Za-z0-9]+" required></label>'
+          + '    <label>New password<input type="password" data-password-new autocomplete="new-password" minlength="6" maxlength="64" pattern="[A-Za-z0-9]+" required></label>'
+          + '    <label>Confirm new password<input type="password" data-password-confirm autocomplete="new-password" minlength="6" maxlength="64" pattern="[A-Za-z0-9]+" required></label>'
           + '    <div><button type="submit" class="chip">change password</button>'
           + '      <button type="button" class="chip" data-password-change-cancel>cancel</button></div>'
           + '  </form>'
@@ -8564,8 +8564,8 @@
         current.focus();
         return;
       }
-      if (!/^[A-Za-z0-9]{12,64}$/.test(nextValue)) {
-        note('New password must use 12 to 64 letters or numbers.', true);
+      if (!/^[A-Za-z0-9]{6,64}$/.test(nextValue)) {
+        note('New password must use 6 to 64 letters or numbers.', true);
         next.focus();
         return;
       }

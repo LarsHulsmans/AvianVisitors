@@ -864,8 +864,8 @@ rm -f /tmp/avian-caddy-refresh-fail
 [ "$(sha256sum /var/lib/avian-visitors/admin-auth.state)" = "$state_hash" ] \
   || fail "failed transition lock changed authoritative state"
 
-expect_failure "short new password" "12 to 64" \
-  password_pair_stdin "$new_password" ShortPass "$admin" password-change-stdin
+expect_failure "short new password" "6 to 64" \
+  password_pair_stdin "$new_password" Shrt1 "$admin" password-change-stdin
 password_pair_stdin "$new_password" AnotherPass12 "$admin" password-change-stdin >/dev/null
 expect_failure "old password proof" "current admin password is incorrect" \
   password_stdin "$new_password" "$admin" lan-auth-set-stdin 1
