@@ -207,11 +207,15 @@ def _composition_images(layout, responses, dsf):
 def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad_bottom,
                collage_vh, title_gap_px, group_y, collage_lock_center,
                title_detached, title_offset_y_px, full_y_shift_px=0, full_collage_vh=140,
-               full_text_y_px=0):
+               full_text_y_px=0, safe_px=None):
     justify = group_y if group_y in ("flex-start", "center", "flex-end") else "center"
+    # Full layout only: (top, right, bottom, left) CSS px kept clear at the
+    # panel edges, so the collage is packed inside the visible part of the frame.
+    safe_top, safe_right, safe_bottom, safe_left = (max(0, int(v)) for v in (safe_px or (0, 0, 0, 0)))
+    safe_padding = f"{safe_top}px {safe_right}px {safe_bottom}px {safe_left}px"
     if pad_top == 0 and pad_side == 0 and pad_bottom == 0:
         css = (
-            ".stage { position: relative !important; padding: 0 !important; box-sizing: border-box !important; "
+            f".stage {{ position: relative !important; padding: {safe_padding} !important; box-sizing: border-box !important; "
             "display: flex !important; flex-direction: column !important; height: 100vh !important; overflow: hidden !important; }"
             ".static-head { display: none !important; }"
             ".views { position: relative !important; left: 0 !important; right: 0 !important; top: 0 !important; "
@@ -225,14 +229,14 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
     if pad_side == 0 and pad_bottom == 0 and pad_top >= 80:
         shift = int(full_y_shift_px or 0)
         collage_vh = int(full_collage_vh or 140)
-        text_y = pad_top + int(full_text_y_px or 0) + shift
+        text_y = pad_top + int(full_text_y_px or 0) + shift + safe_top
         title_style = (
-            f"position: absolute !important; left: 0 !important; right: 0 !important;"
+            f"position: absolute !important; left: {safe_left}px !important; right: {safe_right}px !important;"
             f" top: {text_y}px !important; transform: none !important;"
             f" z-index: 6; padding: 0 16px !important; pointer-events: none;"
         )
         css = (
-            ".stage { position: relative !important; padding: 0 !important; box-sizing: border-box !important; "
+            f".stage {{ position: relative !important; padding: {safe_padding} !important; box-sizing: border-box !important; "
             "display: flex !important; flex-direction: column !important; height: 100vh !important; overflow: hidden !important; }"
             f".static-head {{ {title_style} }}"
             f".static-head .pre {{ font-size: {eyebrow_px}px !important; }}"
@@ -509,7 +513,7 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
           group_y="center",
           collage_lock_center=False, title_detached=False, title_offset_y_px=0,
           full_y_shift_px=0, full_collage_vh=140, full_text_y_px=0,
-          pad_top_px=None, pad_side_px=None, pad_bottom_px=None,
+          pad_top_px=None, pad_side_px=None, pad_bottom_px=None, safe_px=None,
           count_exp=0.4, cluster_pad=1, label_min_px=11, small_floor=0.04, window_hours=None,
           window_today=False,
           timeout_ms=45000, user=None, password=None, species=None, cutout_base=None,
@@ -586,7 +590,7 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                 css = HIDE_CSS + _frame_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad_bottom,
                                             collage_vh, title_gap_px, group_y, collage_lock_center,
                                             title_detached, title_offset_y_px, full_y_shift_px,
-                                            full_collage_vh, full_text_y_px)
+                                            full_collage_vh, full_text_y_px, safe_px)
                 page.add_init_script(
                     "window.__avianFrameCapture=true;"
                     "document.addEventListener('DOMContentLoaded',function(){"

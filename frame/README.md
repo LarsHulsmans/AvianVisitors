@@ -79,7 +79,11 @@ After install, open the local settings UI at <http://birdpic.local:8080>. The de
 
 Paintings mode includes a visual chooser, local uploads, a live crop/position editor, delete for local files, and a slideshow option to cycle all saved images. Uploaded files are stored on the Pi in `~/.birdframe/paintings` and per-image edits are stored in `~/.birdframe/painting_edits.json`.
 
-If you pull a new repo version later, re-run `./install.sh` from `frame/` to refresh the services, then revisit the same URL.
+**Screen margins.** If the frame's inner edge covers part of the screen, set the margins on the settings page. Four sliders (top, bottom, left, right) move a red box over a preview of what the frame shows; birds are only drawn inside that box. "Show red box and rulers on the frame" draws the box and a ruler from each edge on the real panel, so you can read the right values off the frame. The values are stored as `margin_left`, `margin_top`, `margin_right` and `margin_bottom` (panel pixels, 1200 x 1600) in `~/.birdframe/config.toml`.
+
+**Automatic updates.** `birdframe-update.timer` checks this fork's `avian-visitors` branch every night at 04:00. When there is a new commit it fast-forwards the checkout, re-runs `./install.sh` with the options your config selects, and redraws the frame. It skips, and changes nothing, if the checkout has local edits. Turn it off with `sudo systemctl disable --now birdframe-update.timer`; run it by hand with `./auto-update.sh` (or `./auto-update.sh --check` to only look).
+
+To update by hand instead, pull and re-run `./install.sh` from `frame/`, then revisit the same URL.
 
 The frame window can be either a rolling last-24h view or strict local-today
 (since 00:00): set `window_mode = "24h"` or `window_mode = "today"` in

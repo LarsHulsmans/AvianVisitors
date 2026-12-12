@@ -79,6 +79,9 @@ DEFAULTS = {
     "shoot_pad_side_px": None,
     "shoot_pad_bottom_px": None,
     "layout_mode": "framed",  # "framed" (A5 mat layout) or "full" (edge-to-edge panel)
+    # Safe area for full layout, in panel pixels (the portrait panel is 1200x1600).
+    # Nothing is drawn outside these margins, e.g. where an inner frame covers the screen.
+    "margin_left": 0, "margin_right": 0, "margin_top": 0, "margin_bottom": 0,
     "bird_names": False,
     "mat": 0.0,             # extra global shrink of the content inside the A5 opening
     "opening": 0.7071,      # opening height as a panel fraction; 0.7071 preserves A5
@@ -546,12 +549,165 @@ def _status_label(cfg):
     return str(cfg.get("status_text_24h", "24H") or "")
 
 
+MARGIN_KEYS = ("margin_left", "margin_top", "margin_right", "margin_bottom")
+# A margin may take at most this share of its axis, so the safe area can never
+# collapse: at worst half the panel is left in each direction.
+MARGIN_MAX_FRACTION = 0.25
+
+
+def panel_margins(cfg):
+    """(left, top, right, bottom) in panel pixels, clamped to a sane range."""
+    out = []
+    for key, span in zip(MARGIN_KEYS, (PANEL_W, PANEL_H, PANEL_W, PANEL_H)):
+        try:
+            value = int(round(float(cfg.get(key) or 0)))
+        except (TypeError, ValueError):
+            value = 0
+        out.append(max(0, min(int(span * MARGIN_MAX_FRACTION), value)))
+    return tuple(out)
+
+
+def fit_safe_area(img, margins):
+    """Guarantee that no ink lies outside the margins.
+
+    The renderer already lays the collage out inside the safe area; this is the
+    backstop. If anything still pokes out (a wing tip, a shifted title), the
+    whole picture is scaled down just enough and nudged back inside, so a bird
+    can never end up behind the frame's inner edge."""
+    left, top, right, bottom = margins
+    if not any(margins):
+        return img
+    img = img.convert("RGB")
+    paper = _paper(img)
+    box = _region_bbox(img, paper, 0, img.height)
+    if box is None:
+        return img
+    safe = (left, top, img.width - right, img.height - bottom)
+    if box[0] >= safe[0] and box[1] >= safe[1] and box[2] <= safe[2] and box[3] <= safe[3]:
+        return img
+    content = img.crop(box)
+    safe_w, safe_h = safe[2] - safe[0], safe[3] - safe[1]
+    scale = min(1.0, safe_w / content.width, safe_h / content.height)
+    if scale < 1.0:
+        content = content.resize(
+            (max(1, int(content.width * scale)), max(1, int(content.height * scale))), Image.LANCZOS)
+    # Stay as close to the original placement as the safe area allows.
+    centre_x = (box[0] + box[2]) / 2
+    centre_y = (box[1] + box[3]) / 2
+    x = round(centre_x - content.width / 2)
+    y = round(centre_y - content.height / 2)
+    x = max(safe[0], min(safe[2] - content.width, x))
+    y = max(safe[1], min(safe[3] - content.height, y))
+    canvas = Image.new("RGB", img.size, paper)
+    canvas.paste(content, (x, y))
+    return canvas
+
+
+def draw_margin_guides(img, margins):
+    """Calibration picture for the settings page: red lines on the margins and
+    a ruler from each edge, so the point where the physical inner frame cuts
+    the ruler can be read off the panel and typed straight into the sliders."""
+    img = img.convert("RGB")
+    draw = ImageDraw.Draw(img)
+    red, ink, paper = SPECTRA6[2], SPECTRA6[1], SPECTRA6[0]
+    left, top, right, bottom = margins
+    width, height = img.size
+    try:
+        font = ImageFont.load_default(size=26)
+    except TypeError:  # Pillow < 10.1 has only the small bitmap font
+        font = ImageFont.load_default()
+
+    def label(xy, text, anchor_right=False, anchor_bottom=False):
+        x0, y0, x1, y1 = draw.textbbox((0, 0), text, font=font)
+        tw, th = x1 - x0, y1 - y0
+        x = xy[0] - (tw if anchor_right else 0)
+        y = xy[1] - (th if anchor_bottom else 0)
+        draw.rectangle((x - 5, y - 5, x + tw + 5, y + th + 9), fill=paper)
+        draw.text((x - x0, y - y0), text, font=font, fill=ink)
+
+    reach = 300
+    mid_x, mid_y = width // 2, height // 2
+    # Paper strips behind the rulers keep the ticks readable over the artwork.
+    for strip in ((0, mid_y - 54, reach + 12, mid_y + 100),
+                  (width - reach - 13, mid_y - 54, width - 1, mid_y + 100),
+                  (mid_x - 54, 0, mid_x + 130, reach + 12),
+                  (mid_x - 54, height - reach - 13, mid_x + 130, height - 1)):
+        draw.rectangle(strip, fill=paper)
+    for distance in range(0, reach + 1, 10):
+        major = distance % 50 == 0
+        tick = 46 if major else 22
+        weight = 4 if major else 2
+        # left and right edges: horizontal rulers along the vertical middle
+        draw.line((distance, mid_y - tick, distance, mid_y + tick), fill=ink, width=weight)
+        draw.line((width - 1 - distance, mid_y - tick, width - 1 - distance, mid_y + tick), fill=ink, width=weight)
+        # top and bottom edges: vertical rulers along the horizontal middle
+        draw.line((mid_x - tick, distance, mid_x + tick, distance), fill=ink, width=weight)
+        draw.line((mid_x - tick, height - 1 - distance, mid_x + tick, height - 1 - distance), fill=ink, width=weight)
+        if major and distance:
+            text = str(distance)
+            label((distance - 14, mid_y + 58), text)
+            label((width - 1 - distance + 14, mid_y + 58), text, anchor_right=True)
+            label((mid_x + 60, distance - 14), text)
+            label((mid_x + 60, height - 1 - distance + 14), text, anchor_bottom=True)
+
+    # The margins themselves, in the panel's red ink.
+    line = 6
+    box = (left, top, width - 1 - right, height - 1 - bottom)
+    for inset in range(line):
+        draw.rectangle((box[0] + inset, box[1] + inset, box[2] - inset, box[3] - inset), outline=red)
+    label((left + 24, top + 24), f"left {left}  top {top}  right {right}  bottom {bottom}")
+    return img
+
+
+def _preview_paths(cfg):
+    cache = Path(os.path.expanduser(cfg.get("cache", "~/.birdframe")))
+    return cache / "last_panel.png", cache / "last_panel_preview.jpg"
+
+
+def _save_last_panel(cfg, img):
+    """Keep what is on the panel, for the settings page's live preview."""
+    try:
+        full, small = _preview_paths(cfg)
+        if not full.parent.is_dir():  # only ever write into an existing frame cache
+            return
+        for path, picture, kind, options in (
+            (full, img, "PNG", {}),
+            (small, img.resize((PANEL_W // 2, PANEL_H // 2), Image.LANCZOS), "JPEG", {"quality": 86}),
+        ):
+            pending = path.with_name(path.name + ".tmp")
+            picture.save(pending, kind, **options)
+            os.replace(pending, path)
+    except Exception as error:  # noqa: BLE001 - a preview must never fail a refresh
+        print(f"could not save the panel preview: {error}", file=sys.stderr)
+
+
+def show_margin_guides(cfg, margins=None):
+    """Push the calibration picture (current image + red margin lines + rulers)."""
+    margins = panel_margins(cfg) if margins is None else margins
+    full, _small = _preview_paths(cfg)
+    try:
+        base = fit_panel(Image.open(full).convert("RGB"))
+    except Exception:  # noqa: BLE001 - no picture yet: calibrate on blank paper
+        base = Image.new("RGB", (PANEL_W, PANEL_H), SPECTRA6[0])
+    guides = draw_margin_guides(base, margins)
+    try:
+        push_panel(guides, cfg["rotate"], cfg["saturation"], cfg.get("panel", ""))
+    except Exception as error:  # noqa: BLE001
+        print(f"panel push failed: {error}", file=sys.stderr)
+        return False
+    # Forget the signature so the next scheduled run redraws the real picture.
+    state = load_state(cfg["state"])
+    save_state(cfg["state"], None, state.get("last_refresh", 0), state)
+    print("margin guides shown")
+    return True
+
+
 def _layout_image(cfg, img, species):
     if _active_content_mode(cfg) == "paintings":
         return img
     mode = _active_layout_mode(cfg)
     if mode == "full":
-        return img
+        return fit_safe_area(img, panel_margins(cfg))
     return mat_and_center(img, cfg["mat"], cfg["opening"])
 
 
@@ -583,6 +739,9 @@ def _shoot_kwargs(cfg):
         look["pad_bottom_px"] = 0
         look["full_y_shift_px"] = cfg.get("shoot_full_y_shift_px", 0)
         look["full_text_y_px"] = cfg.get("shoot_full_text_y_px", 0)
+        left, top, right, bottom = panel_margins(cfg)
+        css = 600 / PANEL_W  # the capture viewport is 600 CSS px wide
+        look["safe_px"] = tuple(round(v * css) for v in (top, right, bottom, left))
     return look
 
 
@@ -730,6 +889,7 @@ def obtain_image(cfg, species=None, bundle=None, *, capture=None):
                           full_text_y_px=look.get("full_text_y_px", 0),
                           pad_top_px=look["pad_top_px"], pad_side_px=look["pad_side_px"],
                           pad_bottom_px=look["pad_bottom_px"],
+                          safe_px=look.get("safe_px"),
                           timeout_ms=cfg["timeout"] * 1000, bird_names=cfg["bird_names"],
                           capture=capture, **bundle_options)
         return Image.open(out).convert("RGB")
@@ -751,6 +911,7 @@ def obtain_image(cfg, species=None, bundle=None, *, capture=None):
               full_text_y_px=look.get("full_text_y_px", 0),
               pad_top_px=look["pad_top_px"], pad_side_px=look["pad_side_px"],
               pad_bottom_px=look["pad_bottom_px"],
+              safe_px=look.get("safe_px"),
               small_floor=cfg["shoot_small_floor"], count_exp=cfg["shoot_count_exp"], timeout_ms=cfg["timeout"] * 1000,
               window_hours=cfg["hours"] if mode == "24h" else None,
               window_today=(mode == "today"),
@@ -862,6 +1023,7 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
         save_state(cfg["state"], state.get("signature"), state.get("last_refresh", 0), state)
         return False
     save_state(cfg["state"], sig if sig is not None else state.get("signature"), now, state)
+    _save_last_panel(cfg, img)
     print("panel updated")
     return True
 
@@ -906,6 +1068,9 @@ def main():
     ap.add_argument("--no-signature", action="store_true", help="skip change detection")
     ap.add_argument("--mat-box", action="store_true", help="dev: outline the mat window on the preview")
     ap.add_argument("--wait-lock", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--show-margins", nargs="?", const="", metavar="L,T,R,B",
+                    help="push a calibration picture with red margin lines and rulers; "
+                         "optional left,top,right,bottom in panel px overrides the saved margins")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -930,6 +1095,32 @@ def main():
     except OSError:
         print("another render is in progress; skipping")
         return 0
+    # The settings page reads this to show "redrawing"; the lock itself is not
+    # probed from there, so a status check can never make a render skip.
+    pid_path = os.path.join(os.path.dirname(lock_path), ".render.pid")
+    try:
+        with open(pid_path, "w") as marker:
+            marker.write(str(os.getpid()))
+        return _main_locked(args, cfg)
+    finally:
+        try:
+            os.remove(pid_path)
+        except OSError:
+            pass
+
+
+def _main_locked(args, cfg):
+    if args.show_margins is not None:
+        margins = None
+        if args.show_margins:
+            try:
+                left, top, right, bottom = (int(part) for part in args.show_margins.split(","))
+            except ValueError:
+                print("--show-margins takes left,top,right,bottom in panel pixels", file=sys.stderr)
+                return 2
+            margins = panel_margins({"margin_left": left, "margin_top": top,
+                                     "margin_right": right, "margin_bottom": bottom})
+        return 0 if show_margin_guides(cfg, margins) else 1
     succeeded = run(
         cfg,
         preview=args.preview,

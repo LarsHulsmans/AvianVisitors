@@ -7,6 +7,7 @@ settings, and can trigger an immediate panel refresh after saving.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import html
 import json
 import os
@@ -73,6 +74,11 @@ MANAGED_KEYS = [
     "shoot_pad_side_px",
     "shoot_pad_bottom_px",
     "layout_mode",
+    "margin_left",
+    "margin_top",
+    "margin_right",
+    "margin_bottom",
+    "bird_names",
     "mat",
     "rotate",
     "saturation",
@@ -90,7 +96,8 @@ MANAGED_KEYS = [
 SECTION_ORDER = [
     ("Source", ["base_url", "species_source", "zip", "bw_days", "bw_country", "hours", "window_mode", "image", "image_url", "content_mode", "vangogh_painting", "painting_scale", "shoot"]),
     ("Mode", ["status_text_24h", "status_text_today", "quiet_start", "quiet_end", "heal_hours"]),
-    ("Title and collage", ["shoot_title", "shoot_subtitle", "shoot_subtitle_24h", "shoot_subtitle_today", "shoot_headline_px", "shoot_eyebrow_px", "shoot_lowercase", "shoot_collage_vh", "shoot_title_gap_px", "shoot_group_y", "shoot_collage_lock_center", "shoot_title_detached", "shoot_title_offset_y_px"]),
+    ("Screen margins", ["margin_left", "margin_right", "margin_top", "margin_bottom"]),
+    ("Title and collage", ["bird_names", "shoot_title", "shoot_subtitle", "shoot_subtitle_24h", "shoot_subtitle_today", "shoot_headline_px", "shoot_eyebrow_px", "shoot_lowercase", "shoot_collage_vh", "shoot_title_gap_px", "shoot_group_y", "shoot_collage_lock_center", "shoot_title_detached", "shoot_title_offset_y_px"]),
     ("Fullscreen tweaks", ["shoot_full_y_shift_px", "shoot_full_collage_vh", "shoot_full_text_y_px", "shoot_pad_top_px", "shoot_pad_side_px", "shoot_pad_bottom_px", "mat"]),
     ("Hardware", ["rotate", "saturation", "panel", "timeout", "basic_user", "basic_pass", "state", "cache"]),
 ]
@@ -136,8 +143,13 @@ FIELD_DEFS: dict[str, dict[str, Any]] = {
     "shoot_pad_side_px": {"label": "Side padding", "kind": "range", "min": 0, "max": 120, "step": 1},
     "shoot_pad_bottom_px": {"label": "Bottom padding", "kind": "range", "min": 0, "max": 120, "step": 1},
     "layout_mode": {"label": "Layout mode", "kind": "select", "options": [("framed", "Framed"), ("full", "Fullscreen")], "help": "Fullscreen uses the extra full-screen tuning fields."},
+    "margin_left": {"label": "Left margin (px)", "kind": "range", "min": 0, "max": 300, "step": 2, "help": "Panel pixels kept empty at the left edge."},
+    "margin_right": {"label": "Right margin (px)", "kind": "range", "min": 0, "max": 300, "step": 2},
+    "margin_top": {"label": "Top margin (px)", "kind": "range", "min": 0, "max": 400, "step": 2},
+    "margin_bottom": {"label": "Bottom margin (px)", "kind": "range", "min": 0, "max": 400, "step": 2},
+    "bird_names": {"label": "Show bird names", "kind": "checkbox", "help": "Handwritten name next to each bird."},
     "mat": {"label": "Global mat shrink", "kind": "range", "min": 0, "max": 0.12, "step": 0.005},
-    "rotate": {"label": "Panel rotation", "kind": "select", "options": [("90", "90°"), ("270", "270°")]},
+    "rotate": {"label": "Panel rotation", "kind": "select", "cast": int, "options": [("90", "90°"), ("270", "270°")]},
     "saturation": {"label": "Panel saturation", "kind": "range", "min": 0, "max": 1, "step": 0.01},
     "panel": {"label": "Panel driver", "kind": "select", "options": [("", "Auto detect"), ("el133uf1", "el133uf1")], "help": "Force the 13.3-inch driver if auto-detect fails."},
     "quiet_start": {"label": "Quiet start hour", "kind": "number", "min": 0, "max": 23, "step": 1},
@@ -166,6 +178,11 @@ def load_config(path: Path) -> dict[str, Any]:
         cfg["painting_scale"] = max(0.6, min(2.2, float(cfg.get("painting_scale", 1.0))))
     except Exception:  # noqa: BLE001
         cfg["painting_scale"] = 1.0
+    # Older versions of this page saved the rotation as text ("90").
+    try:
+        cfg["rotate"] = int(cfg.get("rotate", 90))
+    except (TypeError, ValueError):
+        cfg["rotate"] = 90
     return cfg
 
 
@@ -211,6 +228,11 @@ def _default_config() -> dict[str, Any]:
         "shoot_pad_side_px": None,
         "shoot_pad_bottom_px": None,
         "layout_mode": "full",
+        "margin_left": 0,
+        "margin_top": 0,
+        "margin_right": 0,
+        "margin_bottom": 0,
+        "bird_names": False,
         "mat": 0.0,
         "rotate": 90,
         "saturation": 0.6,
@@ -237,6 +259,12 @@ def _coerce_value(name: str, raw: str | None) -> Any:
     if kind in {"text", "password"}:
         return text
     if kind == "select":
+        cast = definition.get("cast")
+        if cast is not None:
+            try:
+                return cast(text)
+            except (TypeError, ValueError):
+                return None
         return text
     if kind == "number":
         if text == "":
@@ -319,6 +347,7 @@ def _parse_basic_form(form: dict[str, list[str]], config: dict[str, Any]) -> dic
         if key in form:
             out[key] = _coerce_value(key, form.get(key, [""])[0])
     out["painting_cycle"] = "painting_cycle" in form
+    out["bird_names"] = "bird_names" in form
     out["layout_mode"] = "full"
     return out
 
@@ -365,14 +394,26 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, list[str
     return form, files
 
 
-def _refresh_now(config_path: Path) -> None:
+MARGIN_LIMITS = {"margin_left": 300, "margin_right": 300, "margin_top": 400, "margin_bottom": 400}
+
+
+def _clean_margin(name: str, raw: Any) -> int:
+    try:
+        value = int(round(float(raw)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    return max(0, min(MARGIN_LIMITS[name], value))
+
+
+def _refresh_now(config_path: Path, extra: Iterable[str] = ("--force",)) -> None:
     subprocess.Popen(
         [
             sys.executable,
             str(FRAME_DIR / "display.py"),
             "--config",
             str(config_path),
-            "--force",
+            "--wait-lock",
+            *extra,
         ],
         cwd=str(FRAME_DIR),
         stdout=subprocess.DEVNULL,
@@ -453,15 +494,11 @@ def _render_collapsed_section(title: str, names: Iterable[str], config: dict[str
 
 def _render_presets() -> str:
     return """
-    <section class="card compact">
-      <h2>Presets</h2>
-      <div class="preset-row">
-        <button type="button" data-preset="birds-today">Birds — Today</button>
-        <button type="button" data-preset="birds-24h">Birds — 24h</button>
+      <div class="segmented" role="group" aria-label="Presets">
+        <button type="button" data-preset="birds-today">Birds · today</button>
+        <button type="button" data-preset="birds-24h">Birds · 24h</button>
         <button type="button" data-preset="paintings">Paintings</button>
       </div>
-      <p class="hint">Use presets to quickly switch between birds and paintings.</p>
-    </section>
     """
 
 
@@ -479,7 +516,7 @@ def _render_painting_gallery(paintings: list[dict[str, Any]], selected: str) -> 
         cards.append(
             f'<label class="painting-card">'
             f'<input type="radio" name="vangogh_painting" value="{html.escape(key)}" data-scale="{p_scale}" data-offset-x="{p_x}" data-offset-y="{p_y}"{checked}>'
-            f'<img src="{src}" alt="{title}">'
+            f'<img src="{src}" alt="{title}" loading="lazy" decoding="async">'
             f'<span>{title}{local_badge}</span>'
             f'</label>'
         )
@@ -493,7 +530,7 @@ def _render_painting_editor(selected: str, preview_src: str, scale: float, offse
     return f"""
     <section class=\"card compact paintings-only\">
       <h2>Image editor</h2>
-      <p class=\"hint\">Adjust crop and position for the selected image. Preview updates live on this page.</p>
+      <p class=\"hint\">Zoom and move the selected image. The preview shows exactly what the frame will show.</p>
       <div class=\"painting-editor\">
         <div class=\"painting-preview-wrap\" id=\"painting-live-preview\">
           <img src=\"{html.escape(preview_src)}\" alt=\"Selected painting preview\" id=\"painting-live-image\">
@@ -504,15 +541,15 @@ def _render_painting_editor(selected: str, preview_src: str, scale: float, offse
           <div class=\"field\"><label>Move Up/Down</label><div class=\"range-wrap\"><input type=\"range\" name=\"editor_offset_y\" min=\"-100\" max=\"100\" step=\"1\" value=\"{oy}\" data-value-for=\"editor_offset_y\"><output data-output-for=\"editor_offset_y\">{oy}</output></div></div>
         </div>
       </div>
-      <form method=\"post\" action=\"/save-painting-edit\" class=\"editor-actions\">
+      <form method=\"post\" action=\"/save-painting-edit\" class=\"editor-actions\" data-async>
         <input type=\"hidden\" name=\"painting_key\" id=\"editor_painting_key\" value=\"{html.escape(selected)}\">
         <input type=\"hidden\" name=\"scale\" id=\"editor_save_scale\" value=\"{scale}\">
         <input type=\"hidden\" name=\"offset_x\" id=\"editor_save_offset_x\" value=\"{ox}\">
         <input type=\"hidden\" name=\"offset_y\" id=\"editor_save_offset_y\" value=\"{oy}\">
-        <button type=\"submit\" name=\"action\" value=\"save\">Save crop/position</button>
-        <button class=\"primary\" type=\"submit\" name=\"action\" value=\"save_refresh\">Save and refresh now</button>
+        <button type=\"submit\" name=\"action\" value=\"save\">Save position</button>
+        <button class=\"primary\" type=\"submit\" name=\"action\" value=\"save_refresh\">Save and redraw frame</button>
       </form>
-      <form method=\"post\" action=\"/delete-painting\" class=\"editor-actions\"{delete_style}>
+      <form method=\"post\" action=\"/delete-painting\" class=\"editor-actions\" data-async data-reload data-confirm=\"Delete this image from the frame?\"{delete_style}>
         <input type=\"hidden\" name=\"painting_key\" id=\"delete_painting_key\" value=\"{html.escape(selected)}\">
         <button type=\"submit\">Delete selected local image</button>
       </form>
@@ -537,155 +574,200 @@ def _asset_version(path: Path) -> str:
         return "0"
 
 
-def _render_alert(message: str, error: str) -> str:
-    if error:
-        return f'<div class="alert error">{html.escape(error)}</div>'
-    if message:
-        return f'<div class="alert success">{html.escape(message)}</div>'
-    return ""
+def _page(title: str, active: str, body: str, message: str = "", error: str = "") -> str:
+    """Shared shell: compact top bar with live frame status, then the page body."""
+    css_version = _asset_version(FRAME_DIR / "webui" / "style.css")
+    js_version = _asset_version(FRAME_DIR / "webui" / "app.js")
+
+    def tab(href: str, label: str, key: str) -> str:
+        current = ' aria-current="page"' if key == active else ""
+        return f'<a class="tab" href="{href}"{current}>{label}</a>'
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4efe7">
+  <title>{html.escape(title)}</title>
+  <link rel="stylesheet" href="/static/style.css?v={css_version}">
+  <script defer src="/static/app.js?v={js_version}"></script>
+</head>
+<body data-message="{html.escape(message, quote=True)}" data-error="{html.escape(error, quote=True)}">
+  <header class="topbar">
+    <div class="brand">
+      <span class="eyebrow">AvianVisitors</span>
+      <h1>Frame settings</h1>
+    </div>
+    <nav class="tabs" aria-label="Pages">
+      {tab("/", "Simple", "basic")}
+      {tab("/advanced", "Advanced", "advanced")}
+    </nav>
+    <div class="frame-status" id="frame-status" data-state="unknown" title="State of the frame">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="frame-status-text">Checking frame…</span>
+    </div>
+  </header>
+  <main class="shell">
+    <noscript><div class="alert error">This page works best with JavaScript on. Saving still works without it.</div></noscript>
+    {body}
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
+"""
 
 
-def _render_header(config: dict[str, Any], subtitle: str, nav_link: str, nav_label: str) -> str:
-    status_bits = []
-    status_bits.append(f'<span class="status-chip">{html.escape(str(config.get("window_mode", "today")))} window</span>')
-    status_bits.append(f'<span class="status-chip">{html.escape(str(config.get("content_mode", "birds")))} content</span>')
-    return (
-        '<header class="hero card">'
-        '<div>'
-        '<p class="eyebrow">AvianVisitors</p>'
-        '<h1>Frame settings</h1>'
-        f'<p class="lede">{html.escape(subtitle)}</p>'
-        f'<p class="small"><a class="link-button" href="{nav_link}">{html.escape(nav_label)}</a></p>'
-        '</div>'
-        '<div class="hero-meta">'
-        f'<div class="status-row">{"".join(status_bits)}</div>'
-        '<p class="small">Saved to <code>~/.birdframe/config.toml</code>.</p>'
-        '</div>'
-        '</header>'
-    )
+def _render_margin_editor(config: dict[str, Any]) -> str:
+    def row(name: str, label: str) -> str:
+        limit = MARGIN_LIMITS[name]
+        try:
+            value = _clean_margin(name, config.get(name) or 0)
+        except ValueError:
+            value = 0
+        side = name.split("_", 1)[1]
+        return (
+            f'<div class="margin-row" data-side="{side}">'
+            f'<label for="{name}">{label}</label>'
+            f'<button type="button" class="nudge" data-nudge="-2" data-for="{name}" aria-label="{label}: less">−</button>'
+            f'<input type="range" id="{name}" name="{name}" min="0" max="{limit}" step="2" value="{value}" data-saved="{value}">'
+            f'<button type="button" class="nudge" data-nudge="2" data-for="{name}" aria-label="{label}: more">+</button>'
+            f'<input type="number" class="margin-number" min="0" max="{limit}" step="2" value="{value}" data-number-for="{name}" aria-label="{label} in pixels" inputmode="numeric">'
+            f'</div>'
+        )
+
+    return f"""
+    <section class="card birds-only" id="margins">
+      <div class="card-head">
+        <h2>Screen margins</h2>
+        <span class="pill" id="margin-dirty" hidden>Not saved</span>
+      </div>
+      <p class="hint">Birds are only drawn inside the red box. Set it just inside the inner frame, so nothing ends up hidden behind it.</p>
+      <div class="margin-editor">
+        <div class="margin-stage-wrap">
+          <div class="margin-stage" id="margin-stage" data-panel-w="1200" data-panel-h="1600">
+            <img id="margin-preview" alt="What the frame shows now" decoding="async">
+            <div class="margin-empty" id="margin-empty">No picture yet. It appears after the next refresh.</div>
+            <div class="margin-box" id="margin-box"></div>
+          </div>
+          <p class="hint small">Red box moves as you drag. Picture: what the frame shows now.</p>
+        </div>
+        <div class="margin-controls">
+          {row("margin_top", "Top")}
+          {row("margin_bottom", "Bottom")}
+          {row("margin_left", "Left")}
+          {row("margin_right", "Right")}
+          <p class="hint small">Values are frame pixels (the screen is 1200 × 1600). 10 px is about 1.7 mm on the 13.3-inch frame.</p>
+          <div class="button-row">
+            <button type="button" class="primary" data-margin-action="save_refresh">Save and redraw frame</button>
+            <button type="button" data-margin-action="save">Save only</button>
+            <button type="button" data-margin-action="reset">Undo changes</button>
+          </div>
+          <details class="inline-help">
+            <summary>Find the right values on the frame itself</summary>
+            <p class="hint">Shows the red box and a ruler from each edge on the real frame (takes about a minute). Read the first number you can see next to the inner frame on each side, set that side a little higher, and save. The normal picture returns when you save and redraw, or by itself within 15 minutes.</p>
+            <button type="button" data-margin-action="show">Show red box and rulers on the frame</button>
+          </details>
+        </div>
+      </div>
+    </section>
+    """
 
 
 def render_basic_page(config: dict[str, Any], paintings: list[dict[str, Any]], message: str = "", error: str = "") -> str:
-    css_version = _asset_version(FRAME_DIR / "webui" / "style.css")
-    js_version = _asset_version(FRAME_DIR / "webui" / "app.js")
     selected = str(config.get("vangogh_painting", "self_portrait_felt_hat"))
     gallery = _render_painting_gallery(paintings, selected)
-    content_mode = _field_value(config, "content_mode")
-    window_mode = _field_value(config, "window_mode")
+    content_mode = str(_field_value(config, "content_mode"))
+    window_mode = str(_field_value(config, "window_mode"))
     scale_field = _render_field("painting_scale", config)
     cycle_seconds = int(config.get("painting_cycle_seconds", 300) or 300)
     cycle_checked = " checked" if bool(config.get("painting_cycle")) else ""
+    names_checked = " checked" if bool(config.get("bird_names")) else ""
     selected_item = next((p for p in paintings if p["key"] == selected), paintings[0] if paintings else None)
     preview_src = selected_item["preview"] if selected_item else ""
     selected_scale = float(selected_item.get("scale", config.get("painting_scale", 1.0)) if selected_item else config.get("painting_scale", 1.0))
     selected_x = float(selected_item.get("offset_x", 0.0)) if selected_item else 0.0
     selected_y = float(selected_item.get("offset_y", 0.0)) if selected_item else 0.0
-    editor_block = _render_painting_editor(selected, preview_src, selected_scale, selected_x, selected_y)
-    return f"""<!doctype html>
-<html lang=\"en\">
-<head>
-    <meta charset=\"utf-8\">
-    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-    <title>AvianVisitors Frame Settings</title>
-    <link rel=\"stylesheet\" href=\"/static/style.css?v={css_version}\">
-    <script defer src=\"/static/app.js?v={js_version}\"></script>
-</head>
-<body>
-    <div class=\"shell\">
-        {_render_header(config, "Simple editor: choose today/24h, layout, and paintings.", "/advanced", "Open advanced editor")}
-        {_render_alert(message, error)}
-        <form method=\"post\" action=\"/save-basic\" class=\"panel-form\" id=\"basic-form\">
-            {_render_presets()}
-            <section class=\"card compact\">
-                <h2>Quick options</h2>
-                <div class=\"grid\">
-                    <div class=\"field birds-only\"><label>Frame window</label><select name=\"window_mode\"><option value=\"24h\"{" selected" if str(window_mode)=="24h" else ""}>24 hours</option><option value=\"today\"{" selected" if str(window_mode)=="today" else ""}>Today</option></select></div>
-                    <div class=\"field\"><label>Display content</label><select name=\"content_mode\"><option value=\"birds\"{" selected" if str(content_mode)=="birds" else ""}>Birds</option><option value=\"paintings\"{" selected" if str(content_mode)=="paintings" else ""}>Paintings</option></select></div>
-                    <div class=\"field paintings-only\"><label class=\"checkbox\"><input type=\"checkbox\" name=\"painting_cycle\" value=\"1\"{cycle_checked}><span>Cycle all saved images</span></label></div>
-                    <div class=\"field paintings-only\"><label>Cycle interval (seconds)</label><input type=\"number\" name=\"painting_cycle_seconds\" min=\"10\" max=\"86400\" step=\"1\" value=\"{cycle_seconds}\"></div>
-                </div>
-            </section>
-            <section class=\"card compact paintings-only\">
-                <h2>Paintings</h2>
-                <p class=\"hint\">Pick a saved painting visually and adjust zoom.</p>
-                {gallery}
-                <div class=\"grid\">{scale_field}</div>
-            </section>
-            <section class=\"card compact paintings-only\">
-                <h2>Upload paintings</h2>
-                <p class=\"hint\">Upload JPG, PNG, or WEBP files. They are stored on the Pi in ~/.birdframe/paintings.</p>
-                <p class=\"hint\">Use the upload form below, then return here and select it.</p>
-            </section>
-            <div class=\"actions card compact\">
-                <button class=\"primary\" type=\"submit\" name=\"action\" value=\"save_refresh\">Save and refresh now</button>
-                <button type=\"submit\" name=\"action\" value=\"save\">Save only</button>
-            </div>
-        </form>
-        {editor_block}
-        <form method=\"post\" action=\"/upload-painting\" enctype=\"multipart/form-data\" class=\"card compact upload-form paintings-only\">
-            <h2>Upload paintings</h2>
-            <input type=\"file\" name=\"painting_file\" accept=\"image/png,image/jpeg,image/webp\" required>
-            <button type=\"submit\">Upload painting</button>
-        </form>
-        <form method=\"post\" action=\"/force-refresh\" class=\"card compact\">
-            <h2>Force refresh</h2>
-            <p class=\"hint\">Immediately push the current settings to the frame, even if nothing changed.</p>
-            <button class=\"primary\" type=\"submit\">Force refresh now</button>
-        </form>
-    </div>
-</body>
-</html>
-"""
+    editor_block = _render_painting_editor(selected, preview_src, selected_scale, selected_x, selected_y) if paintings else ""
+
+    def opt(value: str, label: str, current: str) -> str:
+        return f'<option value="{value}"{" selected" if current == value else ""}>{label}</option>'
+
+    gallery_block = gallery if paintings else '<p class="hint">No images yet. Upload one below.</p>'
+    body = f"""
+    <form method="post" action="/save-basic" class="panel-form" id="basic-form" data-async>
+      <section class="card">
+        <div class="card-head"><h2>What the frame shows</h2></div>
+        {_render_presets()}
+        <div class="grid">
+          <div class="field"><label for="content_mode">Display</label><select id="content_mode" name="content_mode">{opt("birds", "Birds", content_mode)}{opt("paintings", "Paintings", content_mode)}</select></div>
+          <div class="field birds-only"><label for="window_mode">Birds heard</label><select id="window_mode" name="window_mode">{opt("today", "Today", window_mode)}{opt("24h", "Last 24 hours", window_mode)}</select></div>
+          <div class="field birds-only"><label class="checkbox"><input type="checkbox" name="bird_names" value="1"{names_checked}><span>Show bird names</span></label></div>
+          <div class="field paintings-only"><label class="checkbox"><input type="checkbox" name="painting_cycle" value="1"{cycle_checked}><span>Cycle all saved images</span></label></div>
+          <div class="field paintings-only"><label for="painting_cycle_seconds">Cycle every (seconds)</label><input id="painting_cycle_seconds" type="number" name="painting_cycle_seconds" min="10" max="86400" step="1" value="{cycle_seconds}" inputmode="numeric"></div>
+        </div>
+        <div class="button-row">
+          <button class="primary" type="submit" name="action" value="save_refresh">Save and redraw frame</button>
+          <button type="submit" name="action" value="save">Save only</button>
+        </div>
+      </section>
+      <section class="card paintings-only">
+        <div class="card-head"><h2>Paintings</h2></div>
+        <p class="hint">Pick the image to show. Use the buttons above to save.</p>
+        {gallery_block}
+        <div class="grid">{scale_field}</div>
+      </section>
+    </form>
+    {_render_margin_editor(config)}
+    {editor_block}
+    <form method="post" action="/upload-painting" enctype="multipart/form-data" class="card upload-form paintings-only" data-async data-reload>
+      <div class="card-head"><h2>Upload an image</h2></div>
+      <p class="hint">JPG, PNG or WEBP. Stored on the frame in ~/.birdframe/paintings.</p>
+      <input type="file" name="painting_file" accept="image/png,image/jpeg,image/webp" required>
+      <div class="button-row"><button type="submit">Upload</button></div>
+    </form>
+    <form method="post" action="/force-refresh" class="card" data-async>
+      <div class="card-head"><h2>Redraw now</h2></div>
+      <p class="hint">Draws the frame again with the saved settings, even if nothing changed.</p>
+      <div class="button-row"><button type="submit">Redraw frame</button></div>
+    </form>
+    """
+    return _page("AvianVisitors frame settings", "basic", body, message, error)
 
 
 def render_advanced_page(config: dict[str, Any], message: str = "", error: str = "") -> str:
-    sections = [
-        _render_presets(),
-        *(_render_collapsed_section(title, names, config) for title, names in SECTION_ORDER),
-    ]
+    sections = "".join(_render_collapsed_section(title, names, config) for title, names in SECTION_ORDER)
     snapshot = html.escape(_config_snapshot(config))
-    css_version = _asset_version(FRAME_DIR / "webui" / "style.css")
-    js_version = _asset_version(FRAME_DIR / "webui" / "app.js")
-    alert = _render_alert(message, error)
-    return f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AvianVisitors Frame Settings</title>
-    <link rel="stylesheet" href="/static/style.css?v={css_version}">
-    <script defer src="/static/app.js?v={js_version}"></script>
-</head>
-<body>
-  <div class="shell">
-    {_render_header(config, "Advanced editor: all frame controls.", "/", "Back to simple editor")}
-    {alert}
-    <form method="post" action="/save" class="panel-form">
-      {"".join(sections)}
-      <section class="card compact">
-        <h2>Copyable config</h2>
-        <p class="hint">This is the managed TOML block the UI will write back into your config file.</p>
-        <textarea readonly rows="18" id="config-snapshot">{snapshot}</textarea>
+    body = f"""
+    <form method="post" action="/save" class="panel-form" data-async>
+      <section class="card">
+        <div class="card-head"><h2>All settings</h2></div>
+        <p class="hint">Every control the frame has. Open a group, change what you need, then save.</p>
+        {_render_presets()}
       </section>
-      <div class="actions card compact">
-        <button class="primary" type="submit" name="action" value="save_refresh">Save and refresh now</button>
+      {sections}
+      <details class="card">
+        <summary>Config as text</summary>
+        <div class="grid"><div class="field wide">
+          <p class="hint">The block this page writes into ~/.birdframe/config.toml.</p>
+          <textarea readonly rows="14" id="config-snapshot">{snapshot}</textarea>
+        </div></div>
+      </details>
+      <div class="actions sticky">
+        <button class="primary" type="submit" name="action" value="save_refresh">Save and redraw frame</button>
         <button type="submit" name="action" value="save">Save only</button>
-        <a class="link-button" href="/">Reset view</a>
       </div>
     </form>
-    <form method="post" action="/force-refresh" class="card compact">
-      <h2>Force refresh</h2>
-      <p class="hint">Immediately push the current settings to the frame, even if nothing changed.</p>
-      <button class="primary" type="submit">Force refresh now</button>
-    </form>
-  </div>
-</body>
-</html>
-"""
+    """
+    return _page("AvianVisitors frame settings", "advanced", body, message, error)
 
 
 class SettingsHandler(BaseHTTPRequestHandler):
-    server_version = "AvianVisitorsSettings/1.0"
+    server_version = "AvianVisitorsSettings/2.0"
+    # Keep-alive: a page needs several requests and a Pi Zero is slow to
+    # accept connections. Every response below carries a Content-Length.
+    protocol_version = "HTTP/1.1"
+    MAX_BODY = 64 * 1024 * 1024
 
     @property
     def app(self) -> "SettingsApp":
@@ -694,20 +776,47 @@ class SettingsHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A003
         return
 
+    # ----- helpers ---------------------------------------------------------
+    def _wants_json(self) -> bool:
+        return self.headers.get("X-Requested-With", "") == "fetch"
+
+    def _read_body(self) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = 0
+        if length < 0 or length > self.MAX_BODY:
+            self.close_connection = True
+            raise ValueError("Upload is too large")
+        return self.rfile.read(length) if length else b""
+
+    def _finish(self, target: str, message: str = "", error: str = "", extra: dict[str, Any] | None = None) -> None:
+        """Answer a POST: JSON for the page's own requests, a redirect otherwise."""
+        if self._wants_json():
+            payload: dict[str, Any] = {"ok": not error, "message": message, "error": error}
+            payload.update(extra or {})
+            self._send_json(payload, HTTPStatus.BAD_REQUEST if error else HTTPStatus.OK)
+            return
+        key, text = ("error", error) if error else ("message", message)
+        self._redirect(f"{target}?{key}={quote_plus(text)}")
+
+    # ----- GET -------------------------------------------------------------
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
         if parsed.path in {"/", "/index.html"}:
             config = self.app.current_config()
-            message = parse_qs(parsed.query).get("message", [""])[0]
-            error = parse_qs(parsed.query).get("error", [""])[0]
-            body = render_basic_page(config, self.app.list_paintings(), message=message, error=error).encode("utf-8")
+            body = render_basic_page(
+                config, self.app.list_paintings(),
+                message=query.get("message", [""])[0], error=query.get("error", [""])[0],
+            ).encode("utf-8")
             self._send_html(body)
             return
         if parsed.path == "/advanced":
             config = self.app.current_config()
-            message = parse_qs(parsed.query).get("message", [""])[0]
-            error = parse_qs(parsed.query).get("error", [""])[0]
-            body = render_advanced_page(config, message=message, error=error).encode("utf-8")
+            body = render_advanced_page(
+                config, message=query.get("message", [""])[0], error=query.get("error", [""])[0],
+            ).encode("utf-8")
             self._send_html(body)
             return
         if parsed.path.startswith("/uploads/"):
@@ -715,118 +824,132 @@ class SettingsHandler(BaseHTTPRequestHandler):
             self._send_upload(name)
             return
         if parsed.path == "/static/style.css":
-            self._send_static(self.app.css_path, "text/css; charset=utf-8")
+            self._send_static(self.app.css_path, "text/css; charset=utf-8", cache="v" in query)
             return
         if parsed.path == "/static/app.js":
-            self._send_static(self.app.js_path, "application/javascript; charset=utf-8")
+            self._send_static(self.app.js_path, "application/javascript; charset=utf-8", cache="v" in query)
+            return
+        if parsed.path == "/preview.jpg":
+            path = self.app.preview_path()
+            if not path.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._send_static(path, "image/jpeg")
+            return
+        if parsed.path == "/api/status":
+            self._send_json(self.app.status())
             return
         if parsed.path == "/api/config":
             self._send_json(self.app.current_config())
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
+    # ----- POST ------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
-        if self.path in {"/save", "/save-basic"}:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = self.rfile.read(length).decode("utf-8")
-            form = parse_qs(payload, keep_blank_values=True)
-            action = form.get("action", ["save"])[0]
-            target = "/advanced" if self.path == "/save" else "/"
-            try:
-                if self.path == "/save":
-                    self.app.save_from_form(form)
-                else:
-                    self.app.save_basic_from_form(form)
-                if action == "save_refresh":
-                    self.app.trigger_refresh()
-            except Exception as exc:  # noqa: BLE001
-                self._redirect(target + "?error=" + quote_plus(str(exc)), code=HTTPStatus.SEE_OTHER)
-                return
-            self._redirect(target + "?message=" + quote_plus("Saved settings"), code=HTTPStatus.SEE_OTHER)
+        path = urlparse(self.path).path
+        try:
+            raw = self._read_body()
+        except ValueError as exc:
+            self._finish("/", error=str(exc))
             return
-        if self.path == "/force-refresh":
-            try:
+        ctype = self.headers.get("Content-Type", "")
+
+        def form() -> dict[str, list[str]]:
+            return parse_qs(raw.decode("utf-8", errors="replace"), keep_blank_values=True)
+
+        try:
+            if path in {"/save", "/save-basic"}:
+                target = "/advanced" if path == "/save" else "/"
+                data = form()
+                try:
+                    if path == "/save":
+                        self.app.save_from_form(data)
+                    else:
+                        self.app.save_basic_from_form(data)
+                    redraw = data.get("action", ["save"])[0] == "save_refresh"
+                    if redraw:
+                        self.app.trigger_refresh()
+                except Exception as exc:  # noqa: BLE001
+                    self._finish(target, error=str(exc))
+                    return
+                self._finish(target, "Saved. Redrawing the frame…" if redraw else "Saved", extra={"redraw": redraw})
+                return
+            if path == "/force-refresh":
                 self.app.trigger_refresh()
-            except Exception as exc:  # noqa: BLE001
-                self._redirect("/?error=" + quote_plus(str(exc)), code=HTTPStatus.SEE_OTHER)
+                self._finish("/", "Redrawing the frame…", extra={"redraw": True})
                 return
-            self._redirect("/?message=" + quote_plus("Frame refresh triggered"), code=HTTPStatus.SEE_OTHER)
-            return
-        if self.path == "/upload-painting":
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = self.rfile.read(length)
-            ctype = self.headers.get("Content-Type", "")
-            try:
-                _, files = _parse_multipart(ctype, payload)
+            if path == "/api/margins":
+                if "json" in ctype:
+                    data_json = json.loads(raw.decode("utf-8") or "{}")
+                    if not isinstance(data_json, dict):
+                        raise ValueError("Expected an object")
+                else:
+                    data_json = {k: v[0] for k, v in form().items()}
+                action = str(data_json.get("action", "save"))
+                if action == "show":
+                    margins = self.app.show_margin_guides(data_json)
+                    self._finish("/", "Showing the red box and rulers on the frame. This takes about a minute.",
+                                 extra={"margins": margins, "redraw": True})
+                    return
+                margins = self.app.save_margins(data_json)
+                redraw = action == "save_refresh"
+                if redraw:
+                    self.app.trigger_refresh()
+                self._finish("/", "Margins saved. Redrawing the frame…" if redraw else "Margins saved",
+                             extra={"margins": margins, "redraw": redraw})
+                return
+            if path == "/upload-painting":
+                _, files = _parse_multipart(ctype, raw)
                 if "painting_file" not in files:
                     raise ValueError("No file uploaded")
                 filename, content = files["painting_file"]
                 self.app.save_uploaded_painting(filename, content)
-            except Exception as exc:  # noqa: BLE001
-                self._redirect("/?error=" + quote_plus(str(exc)), code=HTTPStatus.SEE_OTHER)
+                self._finish("/", "Image uploaded")
                 return
-            self._redirect("/?message=" + quote_plus("Uploaded painting"), code=HTTPStatus.SEE_OTHER)
-            return
-        if self.path == "/save-painting-edit":
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = self.rfile.read(length).decode("utf-8")
-            form = parse_qs(payload, keep_blank_values=True)
-            key = form.get("painting_key", [""])[0]
-            action = form.get("action", ["save"])[0]
-            scale_raw = form.get("scale", form.get("editor_scale", ["1.0"]))[0]
-            offset_x_raw = form.get("offset_x", form.get("editor_offset_x", ["0"]))[0]
-            offset_y_raw = form.get("offset_y", form.get("editor_offset_y", ["0"]))[0]
-            try:
+            if path == "/save-painting-edit":
+                data = form()
                 self.app.save_painting_edit(
-                    key,
-                    scale_raw,
-                    offset_x_raw,
-                    offset_y_raw,
+                    data.get("painting_key", [""])[0],
+                    data.get("scale", data.get("editor_scale", ["1.0"]))[0],
+                    data.get("offset_x", data.get("editor_offset_x", ["0"]))[0],
+                    data.get("offset_y", data.get("editor_offset_y", ["0"]))[0],
                 )
-                if action == "save_refresh":
+                redraw = data.get("action", ["save"])[0] == "save_refresh"
+                if redraw:
                     self.app.trigger_refresh()
-            except Exception as exc:  # noqa: BLE001
-                self._redirect("/?error=" + quote_plus(str(exc)), code=HTTPStatus.SEE_OTHER)
+                self._finish("/", "Image position saved. Redrawing the frame…" if redraw else "Image position saved",
+                             extra={"redraw": redraw})
                 return
-            self._redirect("/?message=" + quote_plus("Saved image edit"), code=HTTPStatus.SEE_OTHER)
-            return
-        if self.path == "/delete-painting":
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = self.rfile.read(length).decode("utf-8")
-            form = parse_qs(payload, keep_blank_values=True)
-            key = form.get("painting_key", [""])[0]
-            try:
-                self.app.delete_painting(key)
-            except Exception as exc:  # noqa: BLE001
-                self._redirect("/?error=" + quote_plus(str(exc)), code=HTTPStatus.SEE_OTHER)
+            if path == "/delete-painting":
+                self.app.delete_painting(form().get("painting_key", [""])[0])
+                self._finish("/", "Image deleted")
                 return
-            self._redirect("/?message=" + quote_plus("Deleted painting"), code=HTTPStatus.SEE_OTHER)
+        except Exception as exc:  # noqa: BLE001
+            self._finish("/", error=str(exc) or exc.__class__.__name__)
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
-    def _send_html(self, body: bytes) -> None:
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_json(self, payload: dict[str, Any]) -> None:
-        body = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
-        self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_static(self, path: Path, content_type: str) -> None:
-        body = path.read_bytes()
-        self.send_response(HTTPStatus.OK)
+    # ----- responses -------------------------------------------------------
+    def _send_bytes(self, body: bytes, content_type: str, cache_control: str = "no-store",
+                    status: HTTPStatus = HTTPStatus.OK) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_html(self, body: bytes) -> None:
+        self._send_bytes(body, "text/html; charset=utf-8")
+
+    def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(body, "application/json; charset=utf-8", status=status)
+
+    def _send_static(self, path: Path, content_type: str, cache: bool = False) -> None:
+        # Versioned URLs (?v=mtime) never change content, so browsers may keep them.
+        self._send_bytes(path.read_bytes(), content_type,
+                         "public, max-age=604800, immutable" if cache else "no-store")
 
     def _send_upload(self, name: str) -> None:
         path = self.app.paintings_dir() / _safe_filename(name)
@@ -840,11 +963,12 @@ class SettingsHandler(BaseHTTPRequestHandler):
             ".jpeg": "image/jpeg",
             ".webp": "image/webp",
         }.get(ext, "application/octet-stream")
-        self._send_static(path, ctype)
+        self._send_bytes(path.read_bytes(), ctype, "private, max-age=3600")
 
     def _redirect(self, location: str, code: HTTPStatus = HTTPStatus.SEE_OTHER) -> None:
         self.send_response(code)
         self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
 
@@ -1017,6 +1141,66 @@ class SettingsApp:
 
     def trigger_refresh(self) -> None:
         _refresh_now(self.config_path)
+
+    # ----- screen margins --------------------------------------------------
+    def _margins_from(self, values: dict[str, Any], fallback: dict[str, Any]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for name in MARGIN_LIMITS:
+            short = name.split("_", 1)[1]
+            raw = values.get(name, values.get(short, fallback.get(name, 0)))
+            out[name] = _clean_margin(name, raw or 0)
+        return out
+
+    def save_margins(self, values: dict[str, Any]) -> dict[str, int]:
+        current = self.current_config()
+        margins = self._margins_from(values, current)
+        original_text = self.config_path.read_text() if self.config_path.exists() else ""
+        current.update(margins)
+        rendered = render_config_text(original_text, current)
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config_path.write_text(rendered)
+        with self.config_path.open("rb") as f:
+            tomllib.load(f)
+        return margins
+
+    def show_margin_guides(self, values: dict[str, Any]) -> dict[str, int]:
+        """Draw the (possibly unsaved) margins and rulers on the real panel."""
+        margins = self._margins_from(values, self.current_config())
+        spec = ",".join(str(margins[k]) for k in ("margin_left", "margin_top", "margin_right", "margin_bottom"))
+        _refresh_now(self.config_path, ("--show-margins", spec))
+        return margins
+
+    # ----- live status -----------------------------------------------------
+    def preview_path(self) -> Path:
+        return self._cache_dir() / "last_panel_preview.jpg"
+
+    def status(self) -> dict[str, Any]:
+        cfg = self.current_config()
+        cache = self._cache_dir()
+        rendering = False
+        try:
+            pid = int((cache / ".render.pid").read_text().strip())
+            rendering = pid > 0 and Path(f"/proc/{pid}").exists()
+        except (OSError, ValueError):
+            rendering = False
+        last_refresh = 0.0
+        try:
+            state = json.loads(Path(os.path.expanduser(cfg.get("state", "~/.birdframe/state.json"))).read_text())
+            last_refresh = float(state.get("last_refresh") or 0)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            preview_version = int(self.preview_path().stat().st_mtime)
+        except OSError:
+            preview_version = 0
+        return {
+            "rendering": rendering,
+            "last_refresh": last_refresh,
+            "preview_version": preview_version,
+            "content_mode": cfg.get("content_mode", "birds"),
+            "window_mode": cfg.get("window_mode", "today"),
+            "margins": self._margins_from({}, cfg),
+        }
 
 
 def main() -> None:

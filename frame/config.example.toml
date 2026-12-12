@@ -50,6 +50,13 @@ bird_names = false       # run `birdframe-names on` to show them
 # shoot_pad_top_px = 30
 # shoot_pad_side_px = 24
 # shoot_pad_bottom_px = 24
+# Safe area (full layout): panel pixels kept empty at each edge, e.g. where an
+# inner frame covers the screen. The panel is 1200 x 1600 in portrait. Easiest
+# to set from the settings page, which shows them as a red box on a preview.
+# margin_left = 0
+# margin_top = 0
+# margin_right = 0
+# margin_bottom = 0
 # shoot_lowercase = false
 # shoot_mat = 0.04
 # shoot_small_floor = 0.04
