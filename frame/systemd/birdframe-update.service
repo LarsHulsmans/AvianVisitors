@@ -1,0 +1,16 @@
+[Unit]
+Description=AvianVisitors frame self-update
+Documentation=https://github.com/LarsHulsmans/AvianVisitors
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# install.sh rewrites User= and the paths to match your install.
+# No NoNewPrivileges here: a real update re-runs install.sh, which needs sudo.
+Type=oneshot
+User=monalisa
+WorkingDirectory=/home/monalisa/AvianVisitors/frame
+ExecStart=/home/monalisa/AvianVisitors/frame/auto-update.sh
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+TimeoutStartSec=3600

@@ -685,7 +685,16 @@ if [ "$NEEDS_BROWSER" = 1 ]; then
   echo "     Installing Playwright + Chromium so the Pi can render the collage (a few minutes)..."
   /usr/bin/setpriv --no-new-privs -- \
     .venv/bin/pip install -q "playwright==$PLAYWRIGHT_VERSION"
-  /usr/bin/setpriv --no-new-privs -- .venv/bin/playwright install chromium
+  # Download to disk, not /tmp. On Debian 13 /tmp is RAM-backed, and a browser
+  # archive of 100+ MB there starves a Pi Zero 2 W until its watchdog reboots it
+  # mid-install. The frame only ever launches headless, so fetch just that shell.
+  /bin/mkdir -p -- "$HOME/.cache"
+  BROWSER_TEMP=$(/usr/bin/mktemp -d "$HOME/.cache/birdframe-browser.XXXXXX")
+  BROWSER_STATUS=0
+  TMPDIR=$BROWSER_TEMP /usr/bin/setpriv --no-new-privs -- \
+    .venv/bin/playwright install --only-shell chromium || BROWSER_STATUS=$?
+  /bin/rm -rf -- "$BROWSER_TEMP"
+  [ "$BROWSER_STATUS" = 0 ] || install_fail "could not download the headless browser"
   echo "     Verifying that Chromium launches with the installed native libraries..."
   /usr/bin/setpriv --no-new-privs -- .venv/bin/python - <<'PY'
 from playwright.sync_api import sync_playwright
@@ -763,8 +772,16 @@ echo "5/5  Enabling systemd service + timer..."
 # Settings web UI (fork addition): a long-running service next to the timer.
 sed "s|/home/monalisa/AvianVisitors/frame|$FRAME|g; s|/home/monalisa|$HOME|g; s|User=monalisa|User=$USER|" \
   systemd/birdframe-web.service | /usr/bin/sudo /usr/bin/tee /etc/systemd/system/birdframe-web.service >/dev/null
+# Nightly self-update (fork addition): fast-forwards this checkout and re-runs
+# this installer when the fork has a new commit. Turn it off with
+#   sudo systemctl disable --now birdframe-update.timer
+for update_unit in birdframe-update.service birdframe-update.timer; do
+  sed "s|/home/monalisa/AvianVisitors/frame|$FRAME|g; s|/home/monalisa|$HOME|g; s|User=monalisa|User=$USER|" \
+    "systemd/$update_unit" | /usr/bin/sudo /usr/bin/tee "/etc/systemd/system/$update_unit" >/dev/null
+done
 /usr/bin/sudo systemctl daemon-reload
 /usr/bin/sudo systemctl enable --now birdframe.timer  # --now starts it immediately, not only on the next boot
+/usr/bin/sudo systemctl enable --now birdframe-update.timer
 /usr/bin/sudo systemctl enable birdframe-web.service
 /usr/bin/sudo systemctl restart birdframe-web.service
 

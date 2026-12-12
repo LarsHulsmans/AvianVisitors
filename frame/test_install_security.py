@@ -919,7 +919,7 @@ class FrameInstallerSecurityTests(unittest.TestCase):
         self.assertFalse((self.command_log / "playwright-0").exists())
         self.assertEqual(
             (self.command_log / f"playwright-{self.uid}").read_text(),
-            f"{self.uid}:blocked:install chromium\n",
+            f"{self.uid}:blocked:install --only-shell chromium\n",
         )
         pip_invocations = (self.command_log / "pip").read_text().splitlines()
         self.assertGreaterEqual(len(pip_invocations), 3)

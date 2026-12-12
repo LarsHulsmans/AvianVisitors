@@ -1,0 +1,12 @@
+[Unit]
+Description=Check nightly for a new AvianVisitors frame version
+
+[Timer]
+# 04:00, an hour after the mic's own 03:00 update, so a paired mic is already
+# on the new version when the frame re-renders.
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
