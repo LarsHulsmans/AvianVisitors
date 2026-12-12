@@ -115,7 +115,7 @@ def test_cache_revision_is_narrow_and_reaches_every_image_builder():
     assert "ACTIVE_BUNDLE.contentRevision + '-' + artRevision(sci, fallback)" in apt
     assert "base += '&v=' + encodeURIComponent(activeArtRevision(sci, version || SKETCH_VERSION));" in apt
     assert "return defaultCutoutSrc(sci, pose, IMG_VERSION, commonName);" in apt
-    assert "var sketchSrc = defaultCutoutSrc(s.sci, 1, SKETCH_VERSION, s.com);" in apt
+    assert "var sketchSrc = defaultCutoutSrc(s.sci, stampPose, SKETCH_VERSION, s.com);" in apt
     assert "return defaultCutoutSrc(sci, +pose || 1, SKETCH_VERSION, com);" in apt
     # HTML interpolation must remain escaped; DOM image.src assignments use
     # the raw URL. Do not reinstate the old unescaped image-builder assertion.
