@@ -14,10 +14,11 @@ shoot = true
 # Or read a PNG a sibling process drops next to us:
 # image = "~/.birdframe/frame.png"
 
-# Or render from BirdWeather for any ZIP, no mic (what install.sh --bird-weather
-# writes). The panel still refreshes only when the local top birds change:
+# Or render from BirdWeather, no mic. Choose one locator. The panel still
+# refreshes only when that source's top birds change:
 # species_source = "birdweather"
 # zip = "94107"
+# bw_station_id = "12345"  # public number at the end of the station-page URL; use instead of zip
 # bw_days = 7          # BirdWeather lookback window, in days
 # bw_country = "us"    # geocoder country for the ZIP
 # shoot = true         # this Pi renders the collage
@@ -33,6 +34,8 @@ shoot_subtitle = "Heard Today"
 # Optional mode-specific large headline overrides (the line above the collage):
 # shoot_subtitle_24h = "Heard Last 24h"
 # shoot_subtitle_today = "Heard Today"
+# Set shoot_title = "" to hide the frame title without hiding bird names.
+bird_names = false       # run `birdframe-names on` to show them
 # shoot_headline_px = 42
 # shoot_eyebrow_px = 18
 # shoot_collage_vh = 52
@@ -57,6 +60,7 @@ layout_mode = "framed" # "framed" keeps the A5 mat look, "full" uses a slightly 
 rotate = 90            # 90 or 270 if the frame hangs the other way up
 saturation = 0.6       # Inky colour saturation, 0 to 1
 mat = 0.0              # extra shrink of the content inside the A5 opening (0 = none)
+opening = 0.7071       # opening height as a panel fraction; raise toward 0.98 for a bare panel
 # panel = "el133uf1"   # force the 13.3" driver if auto-detect ever fails
 
 # --- Refresh cadence --------------------------------------------------------
@@ -70,7 +74,11 @@ heal_hours = 24        # force a refresh at least this often
 # --- Paths ------------------------------------------------------------------
 state = "~/.birdframe/state.json"
 cache = "~/.birdframe"
-timeout = 45
+bundle_root = "~/.birdframe/bundles"  # verified bundles selected by `avian-bundle use`
+# 180s: a Zero 2 W takes ~70-120s to render the collage in headless
+# chromium; the old 45s default made the frame silently never draw on
+# that board (every shoot timed out waiting for tiles).
+timeout = 180
 
 # --- Only if your WHOLE site is behind basic-auth ---------------------------
 # The AvianVisitors default leaves the collage and detection API public, so

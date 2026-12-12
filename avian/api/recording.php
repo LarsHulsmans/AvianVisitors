@@ -13,6 +13,44 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/educator-scope.php';
+require_once __DIR__ . '/admin-auth.php';
+
+$educatorSavedRequest = educator_saved_scope_requested($_GET);
+$educatorPublicCapability = $educatorSavedRequest;
+
+try {
+    // Bird cards bind scoped media to the explicit `edu=active` marker.
+    // Requests without `edu` retain the legacy station-wide lookup even when
+    // a listening period happens to be current.
+    $educatorScope = educator_resolve_scope($_GET, array_key_exists('edu', $_GET));
+} catch (EducatorScopeError $error) {
+    [$scopeStatus, $scopeMessage] = educator_public_scope_error(
+        $error,
+        $educatorPublicCapability
+    );
+    http_response_code($scopeStatus);
+    header('Cache-Control: no-store');
+    header('Referrer-Policy: no-referrer');
+    header('X-Content-Type-Options: nosniff');
+    echo $scopeMessage;
+    exit;
+}
+$scopedExtracted = $educatorScope === null ? null : educator_configured_extracted_root($_SERVER);
+if ($educatorScope !== null && $scopedExtracted === null) {
+    educator_scope_media_fail($educatorScope, 503, 'configured recordings directory is unavailable');
+}
+$scopedByDate = ($scopedExtracted ?? dirname(__DIR__, 3) . '/BirdSongs/Extracted') . '/By_Date';
+$scopedBirdsDb = educator_birds_db_path();
+educator_scope_serve_media(
+    $educatorScope,
+    $_GET,
+    $_SERVER,
+    'recording',
+    $scopedBirdsDb,
+    $scopedByDate
+);
+
 $sci = trim((string)($_GET['sci'] ?? ''));
 $file = trim((string)($_GET['file'] ?? ''));
 
@@ -166,42 +204,8 @@ if ($common === null) {
 // ---- Find newest matching file ----
 //   Walk By_Date/* newest-first; inside each date dir, look for a
 //   subdirectory named exactly $common, return the newest .mp3 inside.
-function newest_recording(string $rootDir, string $common): ?string {
-    if (!is_dir($rootDir)) return null;
-    // Match species dirs by a normalised name so apostrophes / case /
-    // punctuation don't matter: "Anna's_Hummingbird" == "Annas_Hummingbird"
-    // == "annas hummingbird". BirdNET-Pi isn't consistent about the
-    // apostrophe in species dir names, which is why a bird like Anna's
-    // Hummingbird could 404 while every other species played fine.
-    $norm = function (string $s): string {
-        return preg_replace('/[^a-z0-9]/', '', strtolower($s));
-    };
-    $want = $norm($common);
-    $dates = scandir($rootDir, SCANDIR_SORT_DESCENDING);
-    if (!$dates) return null;
-    foreach ($dates as $date) {
-        if ($date[0] === '.') continue;
-        $dayDir = "$rootDir/$date";
-        if (!is_dir($dayDir)) continue;
-        $speciesDir = null;
-        foreach (scandir($dayDir) as $sub) {
-            if ($sub[0] === '.' || !is_dir("$dayDir/$sub")) continue;
-            if ($norm($sub) === $want) { $speciesDir = "$dayDir/$sub"; break; }
-        }
-        if ($speciesDir === null) continue;
-        $files = scandir($speciesDir, SCANDIR_SORT_DESCENDING);
-        if (!$files) continue;
-        foreach ($files as $f) {
-            // Skip zero-byte / truncated files a purge may have left behind.
-            if (substr($f, -4) === '.mp3' && @filesize("$speciesDir/$f") >= 64) {
-                return "$speciesDir/$f";
-            }
-        }
-    }
-    return null;
-}
-
-$path = newest_recording($BY_DATE, $common);
+require_once __DIR__ . '/station-media.php';
+$path = station_latest_media($BY_DATE, $sci, $common, false);
 if ($path === null || !is_file($path) || filesize($path) < 64) {
     http_response_code(404);
     echo 'no recording for ' . htmlspecialchars($sci);
@@ -211,6 +215,6 @@ if ($path === null || !is_file($path) || filesize($path) < 64) {
 // ---- Serve ----
 header('Content-Type: audio/mpeg');
 header('Content-Length: ' . filesize($path));
-header('Cache-Control: public, max-age=60');
+header('Cache-Control: no-store');
 header('Accept-Ranges: bytes');
 readfile($path);
