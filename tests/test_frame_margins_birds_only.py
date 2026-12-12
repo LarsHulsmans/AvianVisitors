@@ -144,20 +144,3 @@ def test_fill_changes_nothing_unless_every_line_is_found(shoot):
         assert shoot._fill_collage(partial) == partial
     assert shoot._fill_collage("") == ""
 
-
-@pytest.mark.parametrize("birds, expected", [(1, 1.4), (23, 1.4), (40, 1.0815), (500, 0.6)])
-def test_crowded_collage_is_enlarged_less_to_leave_room_for_names(shoot, birds, expected):
-    pw = pytest.importorskip("playwright.sync_api")
-    with pw.sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
-        try:
-            page = browser.new_page(viewport={"width": 600, "height": 800})
-            page.set_content('<body style="margin:0"><div id="collage" style="position:absolute"></div>')
-            page.evaluate(shoot.FILL_SIZE_JS % "[135, 50, 10, 50]")  # a 500 x 655 box
-            width, height, transform = page.evaluate("""n => { window.__frameFillSize(n);
-              const c = document.getElementById('collage');
-              return [c.clientWidth, c.clientHeight, c.style.transform]; }""", birds)
-            assert abs(float(re.fullmatch(r"scale\(([\d.]+)\)", transform).group(1)) - expected) < 1e-4
-            assert abs(width - 500 / expected) <= 1 and abs(height - 655 / expected) <= 1
-        finally:
-            browser.close()

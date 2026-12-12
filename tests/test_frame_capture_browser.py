@@ -815,3 +815,20 @@ def test_empty_nest_is_still_captured_with_margins(shooter, station, tmp_path):
     shooter.shoot(url, str(output), timeout_ms=30000, safe_px=(135, 50, 10, 50), **FULL_LAYOUT)
     with Image.open(output) as image:
         assert image.size == (1200, 1600)
+
+
+@pytest.mark.parametrize("birds, expected", [(1, 1.4), (23, 1.4), (40, 1.0815), (500, 0.6)])
+def test_crowded_collage_is_enlarged_less_to_leave_room_for_names(shooter, birds, expected):
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content('<body style="margin:0"><div id="collage" style="position:absolute"></div>')
+            page.evaluate(shooter.FILL_SIZE_JS % "[135, 50, 10, 50]")  # a 500 x 655 box
+            width, height, transform = page.evaluate("""n => { window.__frameFillSize(n);
+              const c = document.getElementById('collage');
+              return [c.clientWidth, c.clientHeight, c.style.transform]; }""", birds)
+            assert abs(float(re.fullmatch(r"scale\(([\d.]+)\)", transform).group(1)) - expected) < 1e-4
+            assert abs(width - 500 / expected) <= 1 and abs(height - 655 / expected) <= 1
+        finally:
+            browser.close()
