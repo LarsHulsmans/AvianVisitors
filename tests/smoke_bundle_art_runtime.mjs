@@ -196,7 +196,7 @@ atlasRenders = 0;
 
 queued.push(response(200, payload(externalA)));
 assert.equal(await context.loadTables(false), true);
-assert.match(fetchCalls[0].url, /^[.]\/avian\/api\/bundle-assets[.]php[?]v=r13$/);
+assert.match(fetchCalls[0].url, /^[.]\/avian\/api\/bundle-assets[.]php[?]v=r13&s=1$/);
 assert.equal(fetchCalls[0].options.method, 'GET');
 assert.equal(fetchCalls[0].options.credentials, 'same-origin');
 assert.equal(fetchCalls[0].options.cache, 'default');

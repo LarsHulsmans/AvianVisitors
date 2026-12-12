@@ -21,11 +21,17 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
     avian_bundle_assets_fail(405, 'GET required');
 }
 foreach ($_GET as $key => $value) {
-    if (($key !== 'v' && $key !== 't') || !is_string($value)
+    if (($key !== 'v' && $key !== 't' && $key !== 's') || !is_string($value)
         || preg_match('/\A[0-9A-Za-z._-]{1,80}\z/D', $value) !== 1) {
         avian_bundle_assets_fail(400, 'unsupported query');
     }
 }
+// A page that understands the station supplement asks for its description
+// with s=1. A page loaded before that existed (a browser tab left open, or a
+// copy of apt.js still held by a cache or CDN) accepts exactly ok, active,
+// dims and masks and nothing else, so it gets the same merged geometry without
+// the extra field and keeps drawing every bird.
+$describeSupplement = ($_GET['s'] ?? '') === '1';
 
 $active = avian_bundle_active_state();
 if ($active['status'] !== 'ok') {
@@ -100,7 +106,8 @@ if ($contentRevision === null) {
 $supplementRevision = isset($supplement) ? $supplement['revision'] : '';
 $etag = '"avian-bundle-' . $active['revision']
     . ($active['included'] || isset($active['selection_revision']) ? '-' . $contentRevision : '')
-    . ($supplementRevision !== '' ? '-s' . $supplementRevision : '') . '"';
+    . ($supplementRevision !== '' ? '-s' . $supplementRevision : '')
+    . ($supplementRevision !== '' && $describeSupplement ? '-d' : '') . '"';
 header('ETag: ' . $etag);
 if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
     http_response_code(304);
@@ -121,7 +128,7 @@ echo json_encode([
     ] + (isset($active['selection_revision']) ? ['selection_revision' => $active['selection_revision']] : []),
     'dims' => $dims,
     'masks' => $masks,
-] + ($supplementRevision !== '' ? ['supplement' => [
+] + ($supplementRevision !== '' && $describeSupplement ? ['supplement' => [
     'revision' => $supplementRevision,
     'generated' => $supplement['generated'],
     'fallback' => $supplement['fallback'],

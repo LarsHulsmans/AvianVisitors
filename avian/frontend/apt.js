@@ -1400,7 +1400,8 @@
     if (expectedActive !== undefined && !expected) {
       return Promise.reject(new Error('selected bundle identity is invalid'));
     }
-    var q = '?v=' + TABLE_VERSION + (bust ? '&t=' + Date.now() : '');
+    // s=1: this page understands the station supplement (see bundle-assets.php).
+    var q = '?v=' + TABLE_VERSION + '&s=1' + (bust ? '&t=' + Date.now() : '');
     var load = fetch('./avian/api/bundle-assets.php' + q, {
       method: 'GET', credentials: 'same-origin', cache: bust ? 'no-store' : 'default'
     }).then(function (response) {

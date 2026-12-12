@@ -210,7 +210,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         keys = [slug, slug + '-2', slug + '-11', slug + '-32']
         self._json(pack / 'dims.json', {key: [560, 400] for key in keys})
         self._json(pack / 'masks.json', {key: {'w': 1, 'h': 1, 'bits': 'gA=='} for key in keys})
-        status, body, _ = self.request('/avian/api/bundle-assets.php')
+        status, body, _ = self.request('/avian/api/bundle-assets.php?s=1')
         self.assertEqual(status, 200, body)
         data = json.loads(body)
         supplement = data.get('supplement', {'fallback': [], 'generated': []})
@@ -277,7 +277,7 @@ class BundlePhpEndpoints(unittest.TestCase):
             self.assertEqual(body, b"")
 
     def test_assets_expose_only_exact_active_inventory(self) -> None:
-        status, body, headers = self.request("/avian/api/bundle-assets.php?v=test")
+        status, body, headers = self.request("/avian/api/bundle-assets.php?v=test&s=1")
         self.assertEqual(status, 200)
         payload = json.loads(body)
         self.assertTrue(payload["ok"])
@@ -344,7 +344,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         self._json(self.library / "active.json", {
             "schema_version": 1, "active": second, "previous": first,
         })
-        status, body, headers = self.request("/avian/api/bundle-assets.php", {"If-None-Match": first_etag})
+        status, body, headers = self.request("/avian/api/bundle-assets.php?s=1", {"If-None-Match": first_etag})
         self.assertEqual(status, 200)
         self.assertNotEqual(headers["ETag"], first_etag)
         self.assertEqual(self._pack_keys(json.loads(body)), ["corvus-corax"])
@@ -391,7 +391,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         perched = self._station_illustration("calypte-anna.png")
         flight = self._station_illustration("calypte-anna-2.png")
 
-        status, body, headers = self.request("/avian/api/bundle-assets.php")
+        status, body, headers = self.request("/avian/api/bundle-assets.php?s=1")
         self.assertEqual(status, 200)
         payload = json.loads(body)
         supplement = payload["supplement"]
@@ -411,6 +411,17 @@ class BundlePhpEndpoints(unittest.TestCase):
         # The pack's own identity is untouched by the supplement.
         self.assertEqual(payload["active"]["content_revision"], self.revision_one)
 
+        # A page loaded before the supplement existed does not ask for its
+        # description and accepts no extra field: it gets the same geometry.
+        status, body, plain_headers = self.request("/avian/api/bundle-assets.php")
+        self.assertEqual(status, 200)
+        plain = json.loads(body)
+        self.assertEqual(sorted(plain), ["active", "dims", "masks", "ok"])
+        self.assertEqual(plain["dims"], payload["dims"])
+        self.assertEqual(plain["active"], payload["active"])
+        self.assertNotEqual(plain_headers["ETag"], headers["ETag"])
+        self.assertEqual(self.request("/avian/api/bundle-assets.php?s=1&x=1")[0], 400)
+
         base = "/avian/api/cutout.php?bundle=" + self.revision_one + "&sci=Calypte%20anna"
         status, body, _ = self.request(base + "&x=" + supplement["revision"])
         self.assertEqual((status, body), (200, perched))
@@ -420,7 +431,7 @@ class BundlePhpEndpoints(unittest.TestCase):
 
     def test_station_drawn_pack_art_replaces_the_stand_in(self) -> None:
         self._station_illustration("calypte-anna.png")
-        before = json.loads(self.request("/avian/api/bundle-assets.php")[1])["supplement"]
+        before = json.loads(self.request("/avian/api/bundle-assets.php?s=1")[1])["supplement"]
 
         drawn = (ROOT / "avian/assets/illustrations/corvus-brachyrhynchos-2.png").read_bytes()
         pack_art = self.webroot / "avian/assets/illustrations/pack-art/test-pack"
@@ -438,7 +449,7 @@ class BundlePhpEndpoints(unittest.TestCase):
             "masks": {"calypte-anna": mask, "corvus-brachyrhynchos": mask, "turdus-migratorius": mask},
         }), encoding="utf-8")
 
-        status, body, _ = self.request("/avian/api/bundle-assets.php")
+        status, body, _ = self.request("/avian/api/bundle-assets.php?s=1")
         self.assertEqual(status, 200)
         payload = json.loads(body)
         supplement = payload["supplement"]
@@ -461,7 +472,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         # Another pack never sees this pack's station-drawn art.
         self._install_fixture("other-pack", "1.0.0", self.revision_two, "corvus-brachyrhynchos")
         self._write_active("other-pack", "1.0.0", self.revision_two, "Other pack")
-        other = json.loads(self.request("/avian/api/bundle-assets.php")[1])["supplement"]
+        other = json.loads(self.request("/avian/api/bundle-assets.php?s=1")[1])["supplement"]
         self.assertEqual(other["generated"], [])
         self.assertIn("calypte-anna", other["fallback"])
 
@@ -481,7 +492,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         unicode_name = "鳥" * 90
         self._write_active("maximum-name-pack", "3.0.0", revision, unicode_name)
 
-        status, body, _ = self.request("/avian/api/bundle-assets.php")
+        status, body, _ = self.request("/avian/api/bundle-assets.php?s=1")
         self.assertEqual(status, 200)
         inventory = json.loads(body)
         self.assertEqual(inventory["active"]["name"], unicode_name)
