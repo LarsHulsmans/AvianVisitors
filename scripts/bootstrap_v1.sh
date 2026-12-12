@@ -9,7 +9,9 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 077
 
-readonly OFFICIAL_ORIGIN='https://github.com/Twarner491/AvianVisitors'
+# Fork: this station updates from the fork, so that is the origin the
+# updater trusts. Upstream pins https://github.com/Twarner491/AvianVisitors.
+readonly OFFICIAL_ORIGIN='https://github.com/LarsHulsmans/AvianVisitors'
 readonly RELEASE_BRANCH='avian-visitors'
 readonly CONFIG_FILE='/etc/birdnet/birdnet.conf'
 readonly UPDATE_HELPER='/usr/local/sbin/avian-update-control'
