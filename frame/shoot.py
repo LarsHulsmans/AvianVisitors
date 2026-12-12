@@ -250,6 +250,9 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
     justify = group_y if group_y in ("flex-start", "center", "flex-end") else "center"
     # Full layout only: (top, right, bottom, left) CSS px kept clear at the
     # panel edges, so the collage is packed inside the visible part of the frame.
+    # The margins bound the birds and their names only. The title is absolutely
+    # positioned against the whole panel and stays exactly where the title
+    # settings put it, whatever the margins are.
     safe_top, safe_right, safe_bottom, safe_left = (max(0, int(v)) for v in (safe_px or (0, 0, 0, 0)))
     safe_padding = f"{safe_top}px {safe_right}px {safe_bottom}px {safe_left}px"
     if pad_top == 0 and pad_side == 0 and pad_bottom == 0:
@@ -268,9 +271,9 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
     if pad_side == 0 and pad_bottom == 0 and pad_top >= 80:
         shift = int(full_y_shift_px or 0)
         collage_vh = int(full_collage_vh or 140)
-        text_y = pad_top + int(full_text_y_px or 0) + shift + safe_top
+        text_y = pad_top + int(full_text_y_px or 0) + shift
         title_style = (
-            f"position: absolute !important; left: {safe_left}px !important; right: {safe_right}px !important;"
+            f"position: absolute !important; left: 0 !important; right: 0 !important;"
             f" top: {text_y}px !important; transform: none !important;"
             f" z-index: 6; padding: 0 16px !important; pointer-events: none;"
         )
@@ -771,6 +774,14 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
             os.replace(pending, out)
         if capture is not None:
             capture["species"] = captured_species
+            # Where the artwork ended up, in output pixels: the caller checks
+            # the birds (not the title) against the screen margins.
+            boxes = [item["rect"] for item in images]
+            if boxes:
+                capture["art_box"] = (
+                    min(x for x, _y, _w, _h in boxes), min(y for _x, y, _w, _h in boxes),
+                    max(x + w for x, _y, w, _h in boxes), max(y + h for _x, y, _w, h in boxes))
+                capture["art_size"] = tuple(size)
 
         return out
 

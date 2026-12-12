@@ -21,15 +21,19 @@ assert.doesNotMatch(apt, /if \(!tablesReady\) \{ setTimeout\(function \(\) \{ re
 
 assert.equal((apt.match(/[.]\/avian\/api\/cutout[.]php[?]sci=/g) || []).length, 1,
   'every collage, Atlas, and postcard cutout URL goes through one revision-bound builder');
-assert.match(apt, /var sketchSrc = defaultCutoutSrc\(s[.]sci, 1, SKETCH_VERSION, s[.]com\)/,
+assert.match(apt, /var sketchSrc = defaultCutoutSrc\(s[.]sci, stampPose, SKETCH_VERSION, s[.]com\)/,
   'Atlas cards use the shared revision-bound cutout URL');
+assert.match(apt, /var stampPose = tablesReady && !DIMS\[stampSlug\] && DIMS\[stampSlug \+ '-2'\] \? 2 : 1;/,
+  'a bird drawn only in flight gets its Atlas stamp from that picture');
+assert.match(apt, /var needsArt = tablesReady && !DIMS\[stampSlug\] && !DIMS\[stampSlug \+ '-2'\];/,
+  'the egg nest is only for a bird with no picture in either pose');
 assert.match(apt, /function sketchSrc\(sci, pose\)[\s\S]{0,360}return defaultCutoutSrc\(sci, [+]pose \|\| 1, SKETCH_VERSION, com\)/,
   'postcards and their pose probes use the shared revision-bound cutout URL');
 assert.match(apt, /refreshArtwork: function \(active\) \{ return refreshBundleArtwork\(active\); \}/,
   'a completed Settings selection supplies the settled active identity to the art refresh');
 assert.match(apt, /var BUNDLE_SCIENTIFIC_SLUG_MAX = 163;/,
   'the active-table validator shares the accepted scientific-slug maximum');
-assert.match(apt, /tablesReady && !DIMS\[slugify\(s[.]sci\)\]/,
+assert.match(apt, /var stampSlug = slugify\(s[.]sci\);\n\s+var stampPose = tablesReady && !DIMS\[stampSlug\]/,
   'Atlas artwork availability resolves through the active bundle table by canonical slug');
 
 const revisionA = 'a'.repeat(64);

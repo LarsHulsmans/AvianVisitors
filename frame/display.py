@@ -17,6 +17,7 @@ import hashlib
 import inspect
 import io
 import json
+import math
 import os
 import re
 import signal
@@ -603,6 +604,47 @@ def fit_safe_area(img, margins):
     return canvas
 
 
+def fit_art_in_safe_area(img, margins, art_box, art_size=None):
+    """Backstop for a captured collage: the margins bound the birds only.
+
+    The renderer lays the birds out inside the margins and shrinks them if they
+    would not fit, and it leaves the title where the title settings put it. So
+    normally nothing happens here. Should the artwork still reach outside the
+    safe area, only the artwork's part of the picture is scaled down and moved
+    back inside; everything else, the title included, stays where it is.
+
+    art_box is (left, top, right, bottom) in the pixels of the capture, whose
+    size is art_size when it differs from the image given here."""
+    left, top, right, bottom = margins
+    if not any(margins):
+        return img
+    img = img.convert("RGB")
+    sx = img.width / art_size[0] if art_size else 1.0
+    sy = img.height / art_size[1] if art_size else 1.0
+    box = (max(0, math.floor(art_box[0] * sx)), max(0, math.floor(art_box[1] * sy)),
+           min(img.width, math.ceil(art_box[2] * sx)), min(img.height, math.ceil(art_box[3] * sy)))
+    if box[2] <= box[0] or box[3] <= box[1]:
+        return img
+    safe = (left, top, img.width - right, img.height - bottom)
+    slack = 2  # rounding between browser and panel pixels
+    if (box[0] >= safe[0] - slack and box[1] >= safe[1] - slack
+            and box[2] <= safe[2] + slack and box[3] <= safe[3] + slack):
+        return img
+    paper = _paper(img)
+    art = img.crop(box)
+    scale = min(1.0, (safe[2] - safe[0]) / art.width, (safe[3] - safe[1]) / art.height)
+    if scale < 1.0:
+        art = art.resize((max(1, int(art.width * scale)), max(1, int(art.height * scale))), Image.LANCZOS)
+    x = round((box[0] + box[2]) / 2 - art.width / 2)
+    y = round((box[1] + box[3]) / 2 - art.height / 2)
+    x = max(safe[0], min(safe[2] - art.width, x))
+    y = max(safe[1], min(safe[3] - art.height, y))
+    out = img.copy()
+    out.paste(paper, box)
+    out.paste(art, (x, y))
+    return out
+
+
 def draw_margin_guides(img, margins):
     """Calibration picture for the settings page: red lines on the margins and
     a ruler from each edge, so the point where the physical inner frame cuts
@@ -723,11 +765,17 @@ def show_margin_guides(cfg, margins=None, hold=False):
     return True
 
 
-def _layout_image(cfg, img, species):
+def _layout_image(cfg, img, species, capture=None):
     if _active_content_mode(cfg) == "paintings":
         return img
     mode = _active_layout_mode(cfg)
     if mode == "full":
+        art_box = (capture or {}).get("art_box")
+        if art_box:
+            # A collage this frame captured: the margins are for the birds, and
+            # the capture says where they are. The title is left alone.
+            return fit_art_in_safe_area(img, panel_margins(cfg), art_box, capture.get("art_size"))
+        # A ready-made picture has no separate parts to tell apart.
         return fit_safe_area(img, panel_margins(cfg))
     return mat_and_center(img, cfg["mat"], cfg["opening"])
 
@@ -1034,7 +1082,7 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
         print(f"could not get image: {e}", file=sys.stderr)  # keep last panel image
         save_state(cfg["state"], state.get("signature"), state.get("last_refresh", 0), state)
         return False
-    img = _layout_image(cfg, img, species)
+    img = _layout_image(cfg, img, species, capture)
     _draw_status_label(img, _status_label(cfg))
     if preview:
         out = quantize_spectra6(img)

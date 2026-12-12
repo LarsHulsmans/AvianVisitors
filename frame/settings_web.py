@@ -697,7 +697,7 @@ def _render_margin_editor(config: dict[str, Any]) -> str:
         <h2>Screen margins</h2>
         <span class="pill" id="margin-dirty" hidden>Not saved</span>
       </div>
-      <p class="hint">Birds are only drawn inside the red box. Set it just inside the inner frame, so nothing ends up hidden behind it.</p>
+      <p class="hint">Birds and their names are only drawn inside the red box. Set it just inside the inner frame, so nothing ends up hidden behind it. The title is not affected: it stays where the title settings put it.</p>
       <div class="margin-editor">
         <div class="margin-stage-wrap">
           <div class="margin-stage" id="margin-stage" data-panel-w="1200" data-panel-h="1600">

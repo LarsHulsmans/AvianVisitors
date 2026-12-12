@@ -5847,7 +5847,11 @@
       var win = winBySci[s.sci] || 0;
       var firstMs = Date.parse((s.first_seen || '').replace(' ', 'T'));
       var isLifer = !isAllWindow && !isNaN(firstMs) && firstMs >= windowStartMs;
-      var sketchSrc = defaultCutoutSrc(s.sci, 1, SKETCH_VERSION, s.com);
+      // An art pack can draw a bird in flight only. Issue its stamp from that
+      // picture instead of treating the bird as never drawn.
+      var stampSlug = slugify(s.sci);
+      var stampPose = tablesReady && !DIMS[stampSlug] && DIMS[stampSlug + '-2'] ? 2 : 1;
+      var sketchSrc = defaultCutoutSrc(s.sci, stampPose, SKETCH_VERSION, s.com);
       var detectionId = renderedScopeId
         ? educatorDetectionId(recentBySci[s.sci] && recentBySci[s.sci].detection_id)
         : null;
@@ -5863,7 +5867,7 @@
       // Heard but never drawn: issue the bird's real family stamp with the
       // egg nest occupying its artwork plate. Waiting on tablesReady keeps
       // a card from flashing the placeholder before active geometry lands.
-      var needsArt = tablesReady && !DIMS[slugify(s.sci)];
+      var needsArt = tablesReady && !DIMS[stampSlug] && !DIMS[stampSlug + '-2'];
       if (classic) {
         var common = s.com || s.sci;
         var imageSrc = needsArt ? './nest-eggs.webp' : sketchSrc;
