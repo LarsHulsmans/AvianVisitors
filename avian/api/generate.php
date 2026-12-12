@@ -5,6 +5,12 @@
 // avian/scripts/generate_one.py in the background (Gemini render +
 // instant chroma cutout + mask merge) and reports its progress.
 //
+// With the included Japanese Woodblock active the result joins the included
+// illustrations. With a downloaded pack active the bird is drawn in that
+// pack's style instead, using one of the pack's own pictures as the style
+// reference, and kept in illustrations/pack-art/<pack id>/ - only for species
+// the pack does not already draw.
+//
 // Endpoints:
 //   GET  ?action=status -> {running, sci, com, step, ok, error, at,
 //                           chroma}  (chroma = instant cutouts awaiting
@@ -145,6 +151,7 @@ if ($action === 'status') {
         'ok'      => $s['ok'] ?? null,
         'error'   => $s['error'] ?? null,
         'at'      => $s['at'] ?? null,
+        'pack'    => is_string($s['pack'] ?? null) ? $s['pack'] : null,
         'chroma'  => chroma_count($ILLUS),
     ]);
     exit;
@@ -158,10 +165,14 @@ if ($action === 'start') {
         echo json_encode(['error' => 'active bundle state is unavailable']);
         exit;
     }
+    $packIndex = null;
     if (!$activeBundle['included']) {
-        http_response_code(409);
-        echo json_encode(['error' => 'switch to Japanese Woodblock before generating station artwork']);
-        exit;
+        $packIndex = avian_bundle_active_index($activeBundle);
+        if ($packIndex === null || avian_pack_art_directory($activeBundle) === '') {
+            http_response_code(503);
+            echo json_encode(['error' => 'active bundle inventory is unavailable']);
+            exit;
+        }
     }
     try {
         $body = json_decode((string)file_get_contents('php://input'), false, 16, JSON_THROW_ON_ERROR);
@@ -233,6 +244,47 @@ if ($action === 'start') {
         http_response_code(409);
         echo json_encode(['error' => 'invalid Gemini image model', 'hint' => 'check GEMINI_IMAGE_MODEL in birdnet.conf']);
         exit;
+    }
+
+    // Pack mode: refuse species the pack already draws, then pick the pack's
+    // own picture of the closest relative (same genus, else the first species
+    // with both poses) as the style reference for each pose.
+    $packArguments = '';
+    if ($packIndex !== null) {
+        $slug = trim((string)preg_replace('/[^a-z0-9]+/', '-', strtolower($sci)), '-');
+        if (isset($packIndex['assets'][$slug])) {
+            http_response_code(409);
+            echo json_encode(['error' => 'this pack already has that bird']);
+            exit;
+        }
+        $candidates = array_keys($packIndex['assets']);
+        sort($candidates, SORT_STRING);
+        $genus = explode('-', $slug)[0] . '-';
+        $related = array_values(array_filter(
+            $candidates,
+            fn($candidate) => str_starts_with((string)$candidate, $genus)
+        ));
+        $styleReferences = [1 => null, 2 => null];
+        foreach (array_merge($related, $candidates) as $candidate) {
+            foreach ([1, 2] as $referencePose) {
+                if ($styleReferences[$referencePose] !== null) continue;
+                $object = avian_bundle_resolve_object($packIndex, (string)$candidate, $referencePose);
+                $path = $object === null ? null : avian_bundle_object_path($object);
+                if ($path !== null) $styleReferences[$referencePose] = $path;
+            }
+            if ($styleReferences[1] !== null && $styleReferences[2] !== null) break;
+        }
+        $styleReferences[1] ??= $styleReferences[2];
+        $styleReferences[2] ??= $styleReferences[1];
+        if ($styleReferences[1] === null) {
+            http_response_code(503);
+            echo json_encode(['error' => 'active bundle artwork is unavailable']);
+            exit;
+        }
+        $packArguments = ' --pack-id ' . escapeshellarg($activeBundle['id'])
+            . ' --pack-name ' . escapeshellarg($activeBundle['name'])
+            . ' --style-perched ' . escapeshellarg($styleReferences[1])
+            . ' --style-flight ' . escapeshellarg($styleReferences[2]);
     }
 
     $python = "$BIRDNETPI_DIR/birdnet/bin/python3";
@@ -354,6 +406,7 @@ if ($action === 'start') {
          . ' --sci ' . escapeshellarg($sci)
          . ' --com ' . escapeshellarg($com)
          . ($force ? ' --force' : '')
+         . $packArguments
          . ' >> ' . escapeshellarg($LOG) . ' 2>&1 < /dev/null & '
          . 'worker_pid=$!; sleep 0.05; kill -0 "$worker_pid" 2>/dev/null';
     $environment = getenv();

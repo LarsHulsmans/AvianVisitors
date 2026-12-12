@@ -98,6 +98,45 @@ CAPTURE_LAYOUT = """() => {
   return {images, labels, token: c.dataset.frameToken, revision: c.dataset.frameRevision};
 }"""
 
+# The full layout enlarges the collage, and the site sizes a lone bird to fill
+# the collage, so one wide bird (a magpie with its tail out) can end up wider
+# than the panel. Shrink the collage about its own centre until every bird and
+# name sits inside the visible box (the viewport minus the screen margins).
+# Returns the factor applied: 1 when nothing needed to change, null when there
+# is nothing to measure.
+FIT_COLLAGE = """safe => {
+  const c = document.querySelector('#collage .gcollage') || document.querySelector('.gcollage');
+  if (!c) return null;
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+  for (const e of c.querySelectorAll('img, .gtile-label text')) {
+    const q = e.getBoundingClientRect();
+    if (!(q.width > 0 && q.height > 0)) continue;
+    l = Math.min(l, q.left); t = Math.min(t, q.top);
+    r = Math.max(r, q.right); b = Math.max(b, q.bottom);
+  }
+  if (!(r > l && b > t)) return null;
+  const box = {l: safe[3], t: safe[0], r: innerWidth - safe[1], b: innerHeight - safe[2]};
+  const slack = 0.5;
+  if (l >= box.l - slack && t >= box.t - slack && r <= box.r + slack && b <= box.b + slack) return 1;
+  const cr = c.getBoundingClientRect();
+  const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+  let k = 1;
+  const limit = (edge, wall, centre) => {
+    const reach = Math.abs(edge - centre), room = Math.abs(wall - centre);
+    if (reach > room && reach > 0) k = Math.min(k, room / reach);
+  };
+  if (l < box.l) limit(l, box.l, cx);
+  if (r > box.r) limit(r, box.r, cx);
+  if (t < box.t) limit(t, box.t, cy);
+  if (b > box.b) limit(b, box.b, cy);
+  if (!(k > 0.15 && k < 1)) return k >= 1 ? 1 : null;
+  const now = new DOMMatrixReadOnly(getComputedStyle(c).transform);
+  const scale = (Number.isFinite(now.a) && now.a > 0 ? now.a : 1) * k * 0.995;
+  c.style.setProperty('transform', 'scale(' + scale.toFixed(4) + ')', 'important');
+  c.style.setProperty('transform-origin', 'center center', 'important');
+  return k;
+}"""
+
 # Deferred font/table retries run after 60/80 ms. Observe stability past both.
 FRAME_STABLE = """() => {
   const ready = (""" + FRAME_READY + """)();
@@ -651,6 +690,9 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                         page.evaluate("() => { const e = document.querySelector('.empty'); if (e) e.style.display = 'none'; }")
                     else:
                         page.evaluate("(t) => { const e = document.querySelector('.empty'); if (e) e.textContent = t; }", empty_text)
+                    # After the titles are final: keep the collage inside the
+                    # panel. FRAME_STABLE below then waits out this change.
+                    page.evaluate(FIT_COLLAGE, [max(0, int(v)) for v in (safe_px or (0, 0, 0, 0))])
                     page.wait_for_function("""async () => {
                       await Promise.all([...document.querySelectorAll('#collage img')].map(i => i.decode()));
                       await document.fonts.ready;

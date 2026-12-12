@@ -138,11 +138,14 @@ function serve_bundle_png($handle, array $stat, string $revision, string $digest
     exit;
 }
 
-// A selected external bundle is a complete visual boundary. Missing species
-// and missing poses intentionally return 404 so the collage omits them and the
-// Atlas keeps its existing no-art nest. Never mix in the included woodblock,
-// photos, cached cutouts, or Wikipedia artwork. The revision query binds this
-// image to the exact geometry inventory already loaded by the browser.
+// A selected external bundle owns every species it draws: those are served
+// from the pack only, and a missing pose stays a 404. A species the pack does
+// not contain at all is filled in by the station, so a heard bird is never
+// dropped from the collage: first artwork generated on this station in the
+// pack's style, otherwise the included illustration as a stand-in. Photos,
+// cached cutouts and Wikipedia artwork are never mixed in. The revision query
+// binds this image to the exact geometry inventory already loaded by the
+// browser, which lists the same supplement.
 if (!$artBundle['included']) {
     if (!is_string($requestedRevision)
         || !hash_equals($artBundle['revision'], $requestedRevision)) {
@@ -155,6 +158,11 @@ if (!$artBundle['included']) {
         ? null
         : avian_bundle_resolve_object($bundleIndex, $slug, $pose);
     $openedObject = $bundleObject === null ? null : avian_bundle_open_object($bundleObject);
+    if ($openedObject === null && $bundleIndex !== null && !isset($bundleIndex['assets'][$slug])) {
+        $standIn = avian_pack_art_file($artBundle, $slug, $pose)
+            ?? avian_included_art_file($slug, $pose);
+        if ($standIn !== null) serve_png($standIn);
+    }
     if ($openedObject === null) {
         http_response_code(404);
         echo 'no artwork in active bundle for ' . htmlspecialchars($sci);

@@ -71,6 +71,21 @@ if (!$active['included']) {
     if ($expected !== $actual) {
         avian_bundle_assets_fail(503, 'active bundle inventory is inconsistent');
     }
+    // Fill the gaps for birds this pack does not draw: artwork the station
+    // generated in the pack's style, otherwise the included illustration. The
+    // included tables are mutable, so read them under their shared lock.
+    $supplementLock = avian_bundle_open_included_table_read_lock();
+    if ($supplementLock === false) {
+        avian_bundle_assets_fail(503, 'active bundle inventory is changing');
+    }
+    $supplement = avian_pack_supplement($active, $species, $supplementLock, count($dims));
+    avian_bundle_close_included_table_read_lock($supplementLock);
+    foreach ($supplement['dims'] as $key => $value) {
+        $dims[$key] = $value;
+        $masks[$key] = $supplement['masks'][$key];
+        $species[avian_bundle_table_base((string)$key)] = true;
+    }
+    $poseCount = count($dims);
 } else {
     foreach (array_keys($dims) as $key) {
         $species[str_ends_with($key, '-2') ? substr($key, 0, -2) : $key] = true;
@@ -82,8 +97,10 @@ avian_bundle_close_included_table_read_lock($tableLock);
 if ($contentRevision === null) {
     avian_bundle_assets_fail(503, 'active bundle inventory is unavailable');
 }
+$supplementRevision = isset($supplement) ? $supplement['revision'] : '';
 $etag = '"avian-bundle-' . $active['revision']
-    . ($active['included'] || isset($active['selection_revision']) ? '-' . $contentRevision : '') . '"';
+    . ($active['included'] || isset($active['selection_revision']) ? '-' . $contentRevision : '')
+    . ($supplementRevision !== '' ? '-s' . $supplementRevision : '') . '"';
 header('ETag: ' . $etag);
 if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
     http_response_code(304);
@@ -104,4 +121,8 @@ echo json_encode([
     ] + (isset($active['selection_revision']) ? ['selection_revision' => $active['selection_revision']] : []),
     'dims' => $dims,
     'masks' => $masks,
-], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+] + ($supplementRevision !== '' ? ['supplement' => [
+    'revision' => $supplementRevision,
+    'generated' => $supplement['generated'],
+    'fallback' => $supplement['fallback'],
+]] : []), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

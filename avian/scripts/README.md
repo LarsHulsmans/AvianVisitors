@@ -79,6 +79,27 @@ there even when BiRefNet keeps it. Change the default ahead of shutdown
 once the replacement works for both cutout paths. Changing models does not
 rewrite existing illustrations.
 
+## Birds a downloaded pack lacks
+
+A downloaded art pack rarely covers every bird a station hears. The station
+fills those gaps itself, so a heard bird is never dropped from the collage:
+
+1. The included illustration stands in for a species the pack does not
+   contain at all. A species the pack does draw is always served from the
+   pack, and a pose the pack lacks stays missing.
+2. With the pack active, the postcard's generate button draws the bird in
+   that pack's style. `generate.php` picks the pack's picture of the closest
+   relative (same genus, else the first species with both poses) as the
+   style reference; `generate_one.py --pack-id ...` lays it on the cream
+   ground, tells the model to copy its technique and any accessory its bird
+   wears (a holiday pack's hats), and cuts the result as usual.
+
+Pack-style pictures live in `assets/illustrations/pack-art/<pack id>/` with
+their own `tables.json`, apart from the included illustrations and their
+`dims.json`/`masks.json`. They are used only while that pack is active and
+replace the stand-in there. Deleting a bird's two PNGs from that folder
+brings its stand-in back.
+
 ## Why a cream ground
 
 The image model can't cut a clean transparent background on its own: it

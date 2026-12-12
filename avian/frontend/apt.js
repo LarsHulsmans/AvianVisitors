@@ -1107,6 +1107,10 @@
   // returns both tables with the immutable identity that owns them, so geometry
   // and cutout URLs always move together when the station changes bundles.
   var DIMS = {}, MASKS = {}, tablesReady = false;
+  // Species a downloaded pack lacks, keyed by slug: 'generated' when this
+  // station drew them in the pack's style, 'fallback' when the included
+  // illustration stands in. Empty for the included bundle.
+  var PACK_SUPPLEMENT = Object.create(null), PACK_SUPPLEMENT_REVISION = '';
   // Species drawn during this session. The atlas re-renders straight after a
   // generate and cutout.php sets a day of cache, so the fresh render needs its
   // own stamp to get past whatever the earlier 404 left behind.
@@ -1266,12 +1270,37 @@
     return Object.keys(species).length === active.species_count;
   }
 
+  // A station running a downloaded pack fills in the birds that pack lacks:
+  // artwork it generated in the pack's style ("generated") or the included
+  // illustration as a stand-in ("fallback"). Both lists name species slugs
+  // whose geometry is already part of dims/masks.
+  function validBundleSupplement(supplement, dims, active) {
+    if (active.included || !bundleExactKeys(supplement, ['revision', 'generated', 'fallback']) ||
+      typeof supplement.revision !== 'string' || !/^[0-9a-f]{16}$/.test(supplement.revision)) return false;
+    var seen = Object.create(null);
+    return ['generated', 'fallback'].every(function (kind) {
+      var list = supplement[kind];
+      return Array.isArray(list) && list.length <= BUNDLE_ASSETS_MAX_POSES && list.every(function (slug) {
+        if (typeof slug !== 'string' || slug.length > BUNDLE_SCIENTIFIC_SLUG_MAX ||
+          !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(slug) || seen[slug] ||
+          !(Object.prototype.hasOwnProperty.call(dims, slug) ||
+            Object.prototype.hasOwnProperty.call(dims, slug + '-2'))) return false;
+        seen[slug] = true;
+        return true;
+      });
+    });
+  }
+
   function validateBundleAssets(value, expected) {
-    if (!bundleExactKeys(value, ['ok', 'active', 'dims', 'masks']) || value.ok !== true) {
+    var supplemented = bundleRecord(value) && Object.prototype.hasOwnProperty.call(value, 'supplement');
+    if (!bundleExactKeys(value, supplemented
+      ? ['ok', 'active', 'dims', 'masks', 'supplement'] : ['ok', 'active', 'dims', 'masks']) ||
+      value.ok !== true) {
       throw new Error('bundle assets response is invalid');
     }
     var active = bundleIdentity(value.active, true);
-    if (!active || !validBundleTables(value.dims, value.masks, active)) {
+    if (!active || !validBundleTables(value.dims, value.masks, active) ||
+      (supplemented && !validBundleSupplement(value.supplement, value.dims, active))) {
       throw new Error('bundle assets response is invalid');
     }
     if (expected && !sameBundleIdentity(active, expected)) {
@@ -1420,6 +1449,13 @@
       if (loaded.active.selection_revision) ACTIVE_BUNDLE.selection_revision = loaded.active.selection_revision;
       DIMS = loaded.dims;
       MASKS = loaded.masks;
+      PACK_SUPPLEMENT = Object.create(null);
+      PACK_SUPPLEMENT_REVISION = '';
+      if (loaded.supplement) {
+        PACK_SUPPLEMENT_REVISION = loaded.supplement.revision;
+        loaded.supplement.fallback.forEach(function (slug) { PACK_SUPPLEMENT[slug] = 'fallback'; });
+        loaded.supplement.generated.forEach(function (slug) { PACK_SUPPLEMENT[slug] = 'generated'; });
+      }
       maskCache = {};
       if (typeof POSTCARD_POSE_CACHE !== 'undefined') POSTCARD_POSE_CACHE = Object.create(null);
       tablesReady = true;
@@ -1485,6 +1521,28 @@
       : ACTIVE_BUNDLE.contentRevision;
   }
 
+  function packSupplementKind(sci) {
+    if (ACTIVE_BUNDLE.included || typeof sci !== 'string') return '';
+    return PACK_SUPPLEMENT[slugify(sci)] || '';
+  }
+
+  // What the postcard's generate button offers for this species right now.
+  // With a downloaded pack active the station draws the bird in that pack's
+  // style; a bird it already drew can be drawn again.
+  function generateOffer(sci, needsArt) {
+    if (ACTIVE_BUNDLE.included) {
+      return needsArt ? { label: 'generate image', force: false } : null;
+    }
+    var kind = packSupplementKind(sci);
+    if (kind === 'generated') return { label: 'generate again', force: true };
+    if (!needsArt && kind !== 'fallback') return null;
+    var name = String(ACTIVE_BUNDLE.name || '').toLowerCase();
+    return {
+      label: name && name.length <= 28 ? 'generate ' + name + ' image' : 'generate in this style',
+      force: false
+    };
+  }
+
   function defaultCutoutSrc(sci, pose, version, commonName) {
     var base = './avian/api/cutout.php?sci=' + encodeURIComponent(sci);
     var species = (typeof DATA !== 'undefined' && DATA && DATA.lifelist && DATA.lifelist.species) || [];
@@ -1501,6 +1559,13 @@
       base += '&content=' + encodeURIComponent(ACTIVE_BUNDLE.contentRevision);
     }
     if (ACTIVE_BUNDLE.included && justGenerated[sci]) base += '&t=' + justGenerated[sci];
+    // Supplemented species are not part of the immutable pack, so their URL
+    // also carries the supplement revision: a stand-in and the pack-style
+    // picture that later replaces it must never share a cache entry.
+    if (!ACTIVE_BUNDLE.included && packSupplementKind(sci)) {
+      base += '&x=' + encodeURIComponent(PACK_SUPPLEMENT_REVISION);
+      if (justGenerated[sci]) base += '&t=' + justGenerated[sci];
+    }
     return base;
   }
 
@@ -9110,7 +9175,7 @@
     }
     activeGenerate = null;
     if (/^unlock in menu/.test(btn.textContent || '')) {
-      genBtnState(btn, 'generate image', false);
+      genBtnState(btn, (btn.dataset && btn.dataset.offerLabel) || 'generate image', false);
     }
   }
   function finishActiveGenerate(job) {
@@ -9176,7 +9241,7 @@
     adminFetch('./avian/api/generate.php?action=start', {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Avian-Action': '1' },
-      body: JSON.stringify({ sci: sci }),
+      body: JSON.stringify(btn.dataset && btn.dataset.offerForce === '1' ? { sci: sci, force: true } : { sci: sci }),
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
         if (activeGenerate !== job || !stillThere()) return;
@@ -9528,7 +9593,8 @@
     var poseBtns = configurePostcardChoices(sci);
     var speciesSlug = slugify(sci);
     var needsArt = tablesReady && !DIMS[speciesSlug] && !DIMS[speciesSlug + '-2'];
-    var canGenerateArt = needsArt && ACTIVE_BUNDLE.included;
+    var offer = tablesReady ? generateOffer(sci, needsArt) : null;
+    var canGenerateArt = !!offer;
 
     // Reset the visual synchronously. A confirmed missing illustration is a
     // deliberate egg-nest state, not a failed image request; this also means
@@ -9541,8 +9607,12 @@
     });
     if (genBtn) {
       genBtn.hidden = !canGenerateArt;
+      if (genBtn.dataset) {
+        genBtn.dataset.offerLabel = offer ? offer.label : '';
+        genBtn.dataset.offerForce = offer && offer.force ? '1' : '';
+      }
       if (canGenerateArt) genBtnState(genBtn,
-        adminAccessState === 'unlocked' ? 'generate image' : 'unlock in menu to generate',
+        adminAccessState === 'unlocked' ? offer.label : 'unlock in menu to generate',
         false);
     }
 

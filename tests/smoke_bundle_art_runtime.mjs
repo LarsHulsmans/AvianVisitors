@@ -333,6 +333,29 @@ assert.equal(new URL(localUrlB, 'https://station.test/').searchParams.get('conte
 
 assert.throws(() => context.validateBundleAssets({ ...payload(externalA), unexpected: true }, externalA),
   /response is invalid/, 'unexpected response fields fail closed');
+
+// A downloaded pack may come with the station's supplement for birds it lacks.
+const supplementSlug = Object.keys(payload(externalA).dims)[0].replace(/-2$/, '');
+const supplemented = (supplement) => ({ ...payload(externalA), supplement });
+assert.doesNotThrow(() => context.validateBundleAssets(
+  supplemented({ revision: 'c'.repeat(16), generated: [], fallback: [supplementSlug] }), externalA),
+  'a stand-in list naming species present in the geometry is accepted');
+assert.doesNotThrow(() => context.validateBundleAssets(
+  supplemented({ revision: 'c'.repeat(16), generated: [supplementSlug], fallback: [] }), externalA));
+for (const [why, supplement] of [
+  ['unknown species', { revision: 'c'.repeat(16), generated: [], fallback: ['missing-species'] }],
+  ['listed twice', { revision: 'c'.repeat(16), generated: [supplementSlug], fallback: [supplementSlug] }],
+  ['bad revision', { revision: 'nope', generated: [], fallback: [supplementSlug] }],
+  ['extra field', { revision: 'c'.repeat(16), generated: [], fallback: [], more: true }],
+  ['not lists', { revision: 'c'.repeat(16), generated: {}, fallback: [] }],
+]) {
+  assert.throws(() => context.validateBundleAssets(supplemented(supplement), externalA),
+    /response is invalid/, 'supplement rejected: ' + why);
+}
+assert.throws(() => context.validateBundleAssets({
+  ...payload(included, localRevisionA),
+  supplement: { revision: 'c'.repeat(16), generated: [], fallback: [supplementSlug] },
+}, included), /response is invalid/, 'the included bundle never carries a supplement');
 const newlineVersion = payload(externalA);
 newlineVersion.active.version = '1.2.3\n';
 assert.throws(() => context.validateBundleAssets(newlineVersion, null), /response is invalid/,

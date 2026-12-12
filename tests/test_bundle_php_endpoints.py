@@ -164,6 +164,17 @@ class BundlePhpEndpoints(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, error.read(), dict(error.headers)
 
+    @staticmethod
+    def _pack_keys(payload: dict) -> list[str]:
+        """Geometry the pack itself supplied: the station supplement (stand-ins
+        and station-drawn art for species the pack lacks) is left out."""
+        supplement = payload.get("supplement", {})
+        added = set(supplement.get("fallback", [])) | set(supplement.get("generated", []))
+        return [
+            key for key in payload["dims"]
+            if key not in added and not (key.endswith("-2") and key[:-2] in added)
+        ]
+
     def _assert_cutout_head_matches_get(self, path: str, expected_png: bytes) -> None:
         status, body, headers = self.request(path)
         self.assertEqual(status, 200)
@@ -202,9 +213,13 @@ class BundlePhpEndpoints(unittest.TestCase):
         status, body, _ = self.request('/avian/api/bundle-assets.php')
         self.assertEqual(status, 200, body)
         data = json.loads(body)
-        self.assertEqual(data['active']['species_count'], 1)
-        self.assertEqual(data['active']['pose_count'], 4)
-        self.assertEqual(set(data['dims']), set(keys))
+        supplement = data.get('supplement', {'fallback': [], 'generated': []})
+        self.assertEqual(
+            data['active']['species_count'],
+            1 + len(supplement['fallback']) + len(supplement['generated']),
+        )
+        self.assertEqual(data['active']['pose_count'], len(data['dims']))
+        self.assertEqual(set(self._pack_keys(data)), set(keys))
         self._json(pack / 'dims.json', {key: [560, 400] for key in keys[:-1]})
         self._json(pack / 'masks.json', {key: {'w': 1, 'h': 1, 'bits': 'gA=='} for key in keys[:-1]})
         self.assertEqual(self.request('/avian/api/bundle-assets.php')[0], 503)
@@ -269,8 +284,8 @@ class BundlePhpEndpoints(unittest.TestCase):
         self.assertEqual(payload["active"]["revision"], self.revision_one)
         self.assertEqual(payload["active"]["content_revision"], self.revision_one)
         self.assertFalse(payload["active"]["included"])
-        self.assertEqual(list(payload["dims"]), ["corvus-brachyrhynchos"])
-        self.assertEqual(list(payload["masks"]), ["corvus-brachyrhynchos"])
+        self.assertEqual(self._pack_keys(payload), ["corvus-brachyrhynchos"])
+        self.assertEqual(set(payload["masks"]), set(payload["dims"]))
         self.assertIn(self.revision_one, headers["ETag"])
 
     def _selection_fixture(self, name: str, slug: str, sources=None) -> dict:
@@ -332,10 +347,12 @@ class BundlePhpEndpoints(unittest.TestCase):
         status, body, headers = self.request("/avian/api/bundle-assets.php", {"If-None-Match": first_etag})
         self.assertEqual(status, 200)
         self.assertNotEqual(headers["ETag"], first_etag)
-        self.assertEqual(list(json.loads(body)["dims"]), ["corvus-corax"])
+        self.assertEqual(self._pack_keys(json.loads(body)), ["corvus-corax"])
         url = "/avian/api/cutout.php?bundle=" + self.revision_one + "&sci=Corvus%20brachyrhynchos"
         self.assertEqual(self.request(url + "&content=" + first["selection_revision"])[0], 200)
-        self.assertEqual(self.request(url + "&content=" + second["selection_revision"])[0], 404)
+        # The second selection leaves this species out, so the station's own
+        # illustration stands in for it there.
+        self.assertEqual(self.request(url + "&content=" + second["selection_revision"])[0], 200)
         self.assertEqual(self.request(url + "&content=" + "f" * 64)[0], 404)
 
     def test_selection_receipt_tampering_fails_closed(self) -> None:
@@ -349,7 +366,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         self._json(path, receipt)
         self.assertEqual(self.request("/avian/api/bundle-assets.php")[0], 503)
 
-    def test_non_builtin_cutout_never_falls_back(self) -> None:
+    def test_pack_species_never_fall_back(self) -> None:
         base = "/avian/api/cutout.php?bundle=" + self.revision_one
         status, body, _ = self.request(base + "&sci=Corvus%20brachyrhynchos")
         self.assertEqual(status, 200)
@@ -358,11 +375,95 @@ class BundlePhpEndpoints(unittest.TestCase):
         status, _, _ = self.request(base + "&sci=Corvus%20brachyrhynchos&pose=2")
         self.assertEqual(status, 404, "missing flight must not use perched or built-in flight")
         status, _, _ = self.request(base + "&sci=Calypte%20anna")
-        self.assertEqual(status, 404, "missing species must not use built-in artwork")
+        self.assertEqual(status, 404, "a species with no station illustration stays missing")
         status, _, _ = self.request("/avian/api/cutout.php?sci=Corvus%20brachyrhynchos")
         self.assertEqual(status, 404, "custom art requires its geometry revision")
         status, _, _ = self.request("/avian/api/cutout.php?sci=Corvus%20brachyrhynchos&bundle=" + "f" * 64)
         self.assertEqual(status, 404)
+
+    def _station_illustration(self, name: str) -> bytes:
+        source = ROOT / "avian/assets/illustrations" / name
+        target = self.webroot / "avian/assets/illustrations" / name
+        shutil.copy2(source, target)
+        return source.read_bytes()
+
+    def test_species_the_pack_lacks_use_the_included_illustration(self) -> None:
+        perched = self._station_illustration("calypte-anna.png")
+        flight = self._station_illustration("calypte-anna-2.png")
+
+        status, body, headers = self.request("/avian/api/bundle-assets.php")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        supplement = payload["supplement"]
+        self.assertRegex(supplement["revision"], r"\A[0-9a-f]{16}\Z")
+        self.assertIn("calypte-anna", supplement["fallback"])
+        self.assertEqual(supplement["generated"], [])
+        self.assertNotIn("corvus-brachyrhynchos", supplement["fallback"],
+                         "a species the pack draws is never supplemented")
+        self.assertNotIn("corvus-brachyrhynchos-2", payload["dims"],
+                         "a pose the pack lacks is not borrowed from the included art")
+        included = json.loads((ROOT / "avian/frontend/dims.json").read_text())
+        self.assertEqual(payload["dims"]["calypte-anna"], included["calypte-anna"])
+        self.assertEqual(payload["dims"]["calypte-anna-2"], included["calypte-anna-2"])
+        self.assertEqual(payload["active"]["pose_count"], len(payload["dims"]))
+        self.assertEqual(payload["active"]["species_count"], 1 + len(supplement["fallback"]))
+        self.assertIn("-s" + supplement["revision"], headers["ETag"])
+        # The pack's own identity is untouched by the supplement.
+        self.assertEqual(payload["active"]["content_revision"], self.revision_one)
+
+        base = "/avian/api/cutout.php?bundle=" + self.revision_one + "&sci=Calypte%20anna"
+        status, body, _ = self.request(base + "&x=" + supplement["revision"])
+        self.assertEqual((status, body), (200, perched))
+        status, body, _ = self.request(base + "&pose=2")
+        self.assertEqual((status, body), (200, flight))
+        self.assertEqual(self.request(base + "&pose=3")[0], 404)
+
+    def test_station_drawn_pack_art_replaces_the_stand_in(self) -> None:
+        self._station_illustration("calypte-anna.png")
+        before = json.loads(self.request("/avian/api/bundle-assets.php")[1])["supplement"]
+
+        drawn = (ROOT / "avian/assets/illustrations/corvus-brachyrhynchos-2.png").read_bytes()
+        pack_art = self.webroot / "avian/assets/illustrations/pack-art/test-pack"
+        pack_art.mkdir(parents=True)
+        (pack_art / "calypte-anna.png").write_bytes(drawn)
+        mask = {"w": 1, "h": 1, "bits": base64.b64encode(b"\x80").decode("ascii")}
+        (pack_art / "tables.json").write_text(json.dumps({
+            "dims": {
+                "calypte-anna": [321, 123],
+                # Never served: the pack draws this species itself, and this
+                # entry has no picture behind it.
+                "corvus-brachyrhynchos": [9, 9],
+                "turdus-migratorius": [5, 5],
+            },
+            "masks": {"calypte-anna": mask, "corvus-brachyrhynchos": mask, "turdus-migratorius": mask},
+        }), encoding="utf-8")
+
+        status, body, _ = self.request("/avian/api/bundle-assets.php")
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        supplement = payload["supplement"]
+        self.assertEqual(supplement["generated"], ["calypte-anna"])
+        self.assertNotIn("calypte-anna", supplement["fallback"])
+        self.assertNotEqual(supplement["revision"], before["revision"])
+        self.assertEqual(payload["dims"]["calypte-anna"], [321, 123])
+        self.assertNotIn("calypte-anna-2", payload["dims"],
+                         "the stand-in's flight pose does not mix with station-drawn art")
+        self.assertEqual(payload["dims"]["corvus-brachyrhynchos"], [560, 400])
+        self.assertIn("turdus-migratorius", supplement["fallback"],
+                      "a table entry without a picture falls back to the included art")
+
+        base = "/avian/api/cutout.php?bundle=" + self.revision_one
+        status, body, _ = self.request(base + "&sci=Calypte%20anna")
+        self.assertEqual((status, body), (200, drawn))
+        status, body, _ = self.request(base + "&sci=Corvus%20brachyrhynchos")
+        self.assertEqual(body, (ROOT / "avian/assets/illustrations/corvus-brachyrhynchos.png").read_bytes())
+
+        # Another pack never sees this pack's station-drawn art.
+        self._install_fixture("other-pack", "1.0.0", self.revision_two, "corvus-brachyrhynchos")
+        self._write_active("other-pack", "1.0.0", self.revision_two, "Other pack")
+        other = json.loads(self.request("/avian/api/bundle-assets.php")[1])["supplement"]
+        self.assertEqual(other["generated"], [])
+        self.assertIn("calypte-anna", other["fallback"])
 
     def test_maximum_scientific_name_and_hyphen_runs_resolve_exact_external_assets(self) -> None:
         scientific_name = "A" + "a" * 39 + " " + "b" * 40 + " " + "c" * 40 + " " + "d" * 40
@@ -384,7 +485,7 @@ class BundlePhpEndpoints(unittest.TestCase):
         self.assertEqual(status, 200)
         inventory = json.loads(body)
         self.assertEqual(inventory["active"]["name"], unicode_name)
-        self.assertEqual(list(inventory["dims"]), [slug])
+        self.assertEqual(self._pack_keys(inventory), [slug])
         endpoint = (
             "/avian/api/cutout.php?sci="
             + urllib.parse.quote(scientific_name, safe="")
@@ -435,9 +536,15 @@ class BundlePhpEndpoints(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body, (ROOT / "avian/assets/illustrations/corvus-brachyrhynchos.png").read_bytes())
 
-        current_missing = "/avian/api/cutout.php?sci=Corvus%20brachyrhynchos&bundle=" + self.revision_two
-        status, _, _ = self.request(current_missing)
-        self.assertEqual(status, 404)
+        # The new pack does not draw that species, so the station's own
+        # illustration stands in for it; a bird with no station illustration
+        # either stays missing.
+        stand_in = "/avian/api/cutout.php?sci=Corvus%20brachyrhynchos&bundle=" + self.revision_two
+        status, body, _ = self.request(stand_in)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, (ROOT / "avian/assets/illustrations/corvus-brachyrhynchos.png").read_bytes())
+        current_missing = "/avian/api/cutout.php?sci=Turdus%20migratorius&bundle=" + self.revision_two
+        self.assertEqual(self.request(current_missing)[0], 404)
 
     def test_corrupt_active_state_fails_closed(self) -> None:
         (self.library / "active.json").write_text("{broken\n", encoding="utf-8")

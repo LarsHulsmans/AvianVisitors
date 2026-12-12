@@ -32,7 +32,7 @@ function element() {
   };
 }
 
-function harness(poses, included = false) {
+function harness(poses, included = false, supplement = {}) {
   const nodes = new Map();
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, element());
@@ -58,6 +58,8 @@ function harness(poses, included = false) {
       contentRevision: selection, ...(included ? {} : { selection_revision: selection }),
     },
     LEGACY_INCLUDED_CONTENT_REVISION: '0'.repeat(64),
+    PACK_SUPPLEMENT: Object.assign(Object.create(null), supplement),
+    PACK_SUPPLEMENT_REVISION: Object.keys(supplement).length ? 'c'.repeat(16) : '',
     DIMS: Object.fromEntries(poses.map(pose => ['corvus-corax' + (pose > 1 ? '-' + pose : ''), [32, 32]])),
     DATA: { lifelist: { species: [{ sci, com: 'Common Raven' }] } },
     POSTCARD_IMAGE_REQUEST: 0, POSTCARD_CONTENT_REQUEST: 0, POSTCARD_POSE_CACHE: {},
@@ -133,7 +135,36 @@ await missing.context.populatePostcard(sci);
 assert.equal(missing.get('modalArtwork').getAttribute('data-art-state'), 'missing');
 assert.equal(missing.get('modalImg').src, './nest-eggs.webp');
 assert.equal(missing.requests.length, 0);
-assert.equal(missing.get('modalGenerate').hidden, true);
+// A downloaded pack that lacks the bird now offers to draw it in the pack's style.
+assert.equal(missing.get('modalGenerate').hidden, false);
+assert.equal(missing.get('modalGenerate').dataset.offerForce, '');
+
+// The included illustration standing in for a bird the pack lacks: the stand-in
+// is shown, its URL carries the supplement revision, and generation is offered.
+const standIn = harness([1, 2], false, { 'corvus-corax': 'fallback' });
+standIn.context.ACTIVE_BUNDLE.name = 'Holiday Woodblock';
+await standIn.context.populatePostcard(sci);
+assert.equal(standIn.get('modalArtwork').getAttribute('data-art-state'), 'ready');
+assert.equal(standIn.get('modalGenerate').hidden, false);
+assert.equal(standIn.get('modalGenerate').dataset.offerLabel, 'generate holiday woodblock image');
+assert.equal(standIn.get('modalGenerate').dataset.offerForce, '');
+assert.equal(new URL(standIn.get('modalImg').src, 'http://station.test').searchParams.get('x'), 'c'.repeat(16));
+
+// A bird this station already drew for the pack can be drawn again.
+const drawn = harness([1, 2], false, { 'corvus-corax': 'generated' });
+await drawn.context.populatePostcard(sci);
+assert.equal(drawn.get('modalGenerate').hidden, false);
+assert.equal(drawn.get('modalGenerate').dataset.offerLabel, 'generate again');
+assert.equal(drawn.get('modalGenerate').dataset.offerForce, '1');
+
+// A bird the pack itself draws never offers generation, and neither does the
+// included bundle once the bird has artwork.
+for (const included of [false, true]) {
+  const covered = harness([1, 2], included);
+  await covered.context.populatePostcard(sci);
+  assert.equal(covered.get('modalGenerate').hidden, true);
+  assert.equal(new URL(covered.get('modalImg').src, 'http://station.test').searchParams.get('x'), null);
+}
 
 const race = harness([1, 2]);
 const oldRequests = [];

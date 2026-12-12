@@ -809,30 +809,186 @@ function avian_bundle_read_table(array $active, string $kind): ?array {
     );
     if ($table === null || count($table) > AVIAN_BUNDLE_MAX_OBJECTS) return null;
     foreach ($table as $key => $value) {
-        $base = preg_replace('/-(?:[2-9]|[12][0-9]|3[0-2])$/', '', (string)$key);
-        if (!is_string($key) || !avian_bundle_slug_valid($base)) return null;
-        if ($kind === 'dims') {
-            if (!is_array($value) || count($value) !== 2
-                || !is_int($value[0] ?? null) || !is_int($value[1] ?? null)
-                || $value[0] < 1 || $value[1] < 1 || $value[0] > 560 || $value[1] > 560) {
-                return null;
-            }
-        } else {
-            if (!is_array($value) || array_is_list($value)
-                || array_diff(array_keys($value), ['w', 'h', 'bits']) !== []) return null;
-            $w = $value['w'] ?? null;
-            $h = $value['h'] ?? null;
-            $bits = $value['bits'] ?? null;
-            $decoded = is_string($bits) && strlen($bits) <= 2048
-                ? base64_decode($bits, true) : false;
-            if (!is_int($w) || !is_int($h) || $w < 1 || $h < 1 || $w > 93 || $h > 93
-                || !is_string($decoded) || strlen($decoded) !== intdiv($w * $h + 7, 8)
-                || trim($decoded, "\0") === '') {
-                return null;
-            }
-        }
+        if (!avian_bundle_table_entry_valid($kind, $key, $value)) return null;
     }
     return $table;
+}
+
+/** One dims or masks entry, held to the limits the browser enforces. */
+function avian_bundle_table_entry_valid(string $kind, $key, $value): bool {
+    if (!is_string($key)) return false;
+    $base = preg_replace('/-(?:[2-9]|[12][0-9]|3[0-2])$/', '', $key);
+    if (!is_string($base) || !avian_bundle_slug_valid($base)) return false;
+    if ($kind === 'dims') {
+        return is_array($value) && count($value) === 2
+            && is_int($value[0] ?? null) && is_int($value[1] ?? null)
+            && $value[0] >= 1 && $value[1] >= 1 && $value[0] <= 560 && $value[1] <= 560;
+    }
+    if (!is_array($value) || array_is_list($value)
+        || array_diff(array_keys($value), ['w', 'h', 'bits']) !== []) return false;
+    $w = $value['w'] ?? null;
+    $h = $value['h'] ?? null;
+    $bits = $value['bits'] ?? null;
+    $decoded = is_string($bits) && strlen($bits) <= 2048
+        ? base64_decode($bits, true) : false;
+    return is_int($w) && is_int($h) && $w >= 1 && $h >= 1 && $w <= 93 && $h <= 93
+        && is_string($decoded) && strlen($decoded) === intdiv($w * $h + 7, 8)
+        && trim($decoded, "\0") !== '';
+}
+
+// --- Station supplement for a downloaded pack --------------------------------
+//
+// A downloaded pack rarely covers every bird a station hears. Rather than drop
+// those birds from the collage, the station fills the gaps itself:
+//   1. artwork it generated in the pack's style (generate.php), kept beside the
+//      included illustrations in illustrations/pack-art/<pack id>/, then
+//   2. the included illustration as a stand-in.
+// Only species the pack does not contain at all are ever supplemented; a
+// species the pack does draw is always served from the pack, untouched.
+
+const AVIAN_PACK_ART_TABLES_MAX_BYTES = 8_388_608;
+
+function avian_bundle_table_base(string $key): string {
+    return (string)preg_replace('/-(?:[2-9]|[12][0-9]|3[0-2])$/', '', $key);
+}
+
+function avian_pack_art_directory(array $state): string {
+    if (($state['status'] ?? '') !== 'ok' || !empty($state['included'])
+        || !is_string($state['id'] ?? null) || !avian_bundle_id_valid($state['id'])) return '';
+    return dirname(__DIR__) . '/assets/illustrations/pack-art/' . $state['id'];
+}
+
+function avian_station_art_file(string $path): ?string {
+    clearstatcache(true, $path);
+    $stat = @lstat($path);
+    return is_array($stat) && avian_bundle_mode_type($stat) === 0100000
+        && (int)($stat['size'] ?? 0) > 1024
+        && (int)($stat['size'] ?? 0) <= AVIAN_BUNDLE_MAX_OBJECT_BYTES * 4
+        ? $path : null;
+}
+
+/** Artwork this station generated for a species the pack lacks. */
+function avian_pack_art_file(array $state, string $slug, int $pose): ?string {
+    $directory = avian_pack_art_directory($state);
+    if ($directory === '' || !avian_bundle_slug_valid($slug) || $pose < 1 || $pose > 2) return null;
+    return avian_station_art_file($directory . '/' . $slug . ($pose === 1 ? '' : '-2') . '.png');
+}
+
+/** The included illustration, used as a stand-in for a species a pack lacks. */
+function avian_included_art_file(string $slug, int $pose): ?string {
+    if (!avian_bundle_slug_valid($slug) || $pose < 1 || $pose > 2) return null;
+    return avian_station_art_file(
+        dirname(__DIR__) . '/assets/illustrations/' . $slug . ($pose === 1 ? '' : '-2') . '.png'
+    );
+}
+
+/** @return array{dims:array<string,mixed>,masks:array<string,mixed>,stamp:string} */
+function avian_pack_art_tables(array $state): array {
+    $empty = ['dims' => [], 'masks' => [], 'stamp' => ''];
+    $directory = avian_pack_art_directory($state);
+    if ($directory === '') return $empty;
+    $path = $directory . '/tables.json';
+    clearstatcache(true, $path);
+    $stat = @lstat($path);
+    if (!is_array($stat) || avian_bundle_mode_type($stat) !== 0100000
+        || (int)($stat['size'] ?? 0) < 2
+        || (int)($stat['size'] ?? 0) > AVIAN_PACK_ART_TABLES_MAX_BYTES) return $empty;
+    $raw = @file_get_contents($path, false, null, 0, AVIAN_PACK_ART_TABLES_MAX_BYTES + 1);
+    if (!is_string($raw)) return $empty;
+    try {
+        $decoded = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+    } catch (JsonException $error) {
+        return $empty;
+    }
+    if (!is_array($decoded) || !is_array($decoded['dims'] ?? null)
+        || !is_array($decoded['masks'] ?? null)) return $empty;
+    $dims = [];
+    $masks = [];
+    foreach ($decoded['dims'] as $key => $dim) {
+        $mask = $decoded['masks'][$key] ?? null;
+        if (!avian_bundle_table_entry_valid('dims', $key, $dim)
+            || !avian_bundle_table_entry_valid('masks', $key, $mask)) continue;
+        $base = avian_bundle_table_base($key);
+        if ($key !== $base && $key !== $base . '-2') continue;
+        if (avian_pack_art_file($state, $base, $key === $base ? 1 : 2) === null) continue;
+        $dims[$key] = $dim;
+        $masks[$key] = $mask;
+    }
+    return [
+        'dims' => $dims,
+        'masks' => $masks,
+        'stamp' => (int)$stat['size'] . ':' . (int)($stat['mtime'] ?? 0) . ':' . (int)($stat['ino'] ?? 0),
+    ];
+}
+
+/**
+ * Geometry for every species the pack lacks: station-generated pack artwork
+ * first, the included illustration otherwise. $tableLock is the shared
+ * included-table lock (or null where none is provisioned).
+ *
+ * @param array<string,bool> $packSpecies species slugs the pack itself draws
+ * @return array{dims:array<string,mixed>,masks:array<string,mixed>,generated:list<string>,fallback:list<string>,revision:string}
+ */
+function avian_pack_supplement(array $state, array $packSpecies, $tableLock = null, int $packPoses = 0): array {
+    $dims = [];
+    $masks = [];
+    $generated = [];
+    $fallback = [];
+
+    $own = avian_pack_art_tables($state);
+    foreach ($own['dims'] as $key => $dim) {
+        $base = avian_bundle_table_base($key);
+        if (isset($packSpecies[$base]) || count($dims) + $packPoses >= AVIAN_BUNDLE_MAX_OBJECTS) continue;
+        $dims[$key] = $dim;
+        $masks[$key] = $own['masks'][$key];
+        $generated[$base] = true;
+    }
+
+    $included = avian_bundle_included_state();
+    $includedRevision = avian_bundle_content_revision($included, $tableLock);
+    $includedDims = $includedRevision === null ? null : avian_bundle_read_table($included, 'dims');
+    $includedMasks = $includedDims === null ? null : avian_bundle_read_table($included, 'masks');
+    if ($includedDims !== null && $includedMasks !== null) {
+        foreach ($includedDims as $key => $dim) {
+            $key = (string)$key;
+            $base = avian_bundle_table_base($key);
+            if (isset($packSpecies[$base]) || isset($generated[$base])
+                || !isset($includedMasks[$key])
+                || ($key !== $base && $key !== $base . '-2')
+                || count($dims) + $packPoses >= AVIAN_BUNDLE_MAX_OBJECTS) continue;
+            $dims[$key] = $dim;
+            $masks[$key] = $includedMasks[$key];
+            $fallback[$base] = true;
+        }
+    }
+
+    $generated = array_keys($generated);
+    $fallback = array_keys($fallback);
+    sort($generated, SORT_STRING);
+    sort($fallback, SORT_STRING);
+    $material = json_encode([
+        'pack_art' => $own['stamp'],
+        'generated' => $generated,
+        'included' => $fallback === [] ? '' : (string)$includedRevision,
+        'fallback' => count($fallback),
+    ], JSON_UNESCAPED_SLASHES);
+    return [
+        'dims' => $dims,
+        'masks' => $masks,
+        'generated' => $generated,
+        'fallback' => $fallback,
+        'revision' => $dims === [] || !is_string($material)
+            ? '' : substr(hash('sha256', $material), 0, 16),
+    ];
+}
+
+/** Verified on-disk path of a pack object, for the on-device generator. */
+function avian_bundle_object_path(array $object): ?string {
+    $opened = avian_bundle_open_object($object);
+    if ($opened === null) return null;
+    fclose($opened[0]);
+    $sha = (string)$object['sha256'];
+    return avian_bundle_root() . '/objects/sha256/' . substr($sha, 0, 2) . '/' . $sha . '.png';
 }
 
 function avian_bundle_png_dimensions(string $bytes): ?array {

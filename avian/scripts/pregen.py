@@ -422,6 +422,8 @@ def gen_one(
     anti_ref_key: str | None = None,
     species_note: str | None = None,
     style_ref: Path | None = None,
+    style_caption: str | None = None,
+    extra_instructions: str | None = None,
 ) -> bytes:
     """Single Gemini call with bounded retry on 429 + transient 5xx.
     Returns raw image bytes.
@@ -436,6 +438,11 @@ def gen_one(
     species_note: optional 1-2 sentence clarifier for difficult species,
                   appended as the last paragraph before the reference
                   block.
+    style_caption: replaces the default IMAGE 3 caption when the style
+                   reference is not an Edo-period print (a downloaded
+                   art pack's own illustration, for instance).
+    extra_instructions: appended to the prompt body after everything
+                        else, so it can override the default style.
     """
     url = GEMINI_GENERATE_URL.format(image_model())
     body = (prompt
@@ -445,6 +452,8 @@ def gen_one(
             .replace("{anti_ref_line}", _anti_ref_line(anti_ref_key)))
     if species_note:
         body = body + "\n\nSpecies-specific note: " + species_note
+    if extra_instructions:
+        body = body + "\n\n" + extra_instructions
 
     parts: list[dict] = [{"text": body}]
     if positive_ref:
@@ -483,7 +492,7 @@ def gen_one(
             "data": base64.b64encode(anti_ref.read_bytes()).decode(),
         }})
     if style_ref:
-        parts.append({"text": (
+        parts.append({"text": style_caption or (
             "IMAGE 3 (positive STYLE reference - Edo-period kachō-e woodblock "
             "print). The species in IMAGE 3 is irrelevant; only its painting "
             "technique is borrowed (flat washes, confident outlines, tonal "

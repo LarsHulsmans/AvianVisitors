@@ -111,7 +111,12 @@ def test_reviewed_base_restores_missing_bird_but_not_a_missing_pose(library, run
     if runtime is station:
         response = subprocess.run(["php", str(ROOT / "avian/api/bundle-assets.php")],
                                   capture_output=True, check=True)
-        assert json.loads(response.stdout)["active"]["species_count"] == 2
+        inventory = json.loads(response.stdout)
+        # The station may add stand-ins for species the pack lacks; the pack
+        # itself still contributes exactly its two.
+        stand_ins = inventory.get("supplement", {"fallback": [], "generated": []})
+        assert inventory["active"]["species_count"] == (
+            2 + len(stand_ins["fallback"]) + len(stand_ins["generated"]))
         assert "Base artist" in station.validate_installed_pack(ref)["creator"]
         listed = station.catalog_pack(station.snapshot()["catalog"], child.pack_id)
         assert listed["species_count"] == 2

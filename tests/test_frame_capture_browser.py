@@ -657,3 +657,49 @@ def test_capture_failure_does_not_advance_real_display_state(shooter, station, t
     assert output.read_bytes() == b"last good"
     after = output.stat()
     assert (after.st_mode, after.st_uid, after.st_gid) == (before.st_mode, before.st_uid, before.st_gid)
+
+
+@pytest.mark.parametrize("safe", [(0, 0, 0, 0), (40, 30, 60, 50)])
+def test_oversized_collage_is_shrunk_into_the_visible_box(shooter, safe):
+    """A lone wide bird in the enlarged full layout must not leave the panel."""
+    page_html = """<!doctype html><body style="margin:0">
+      <div id="collage" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">
+        <div class="gcollage" style="position:relative;width:420px;height:300px;transform:scale(1.4);transform-origin:center center">
+          <img style="position:absolute;left:-60px;top:40px;width:540px;height:220px"
+               src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+        </div></div>"""
+    measure = """() => { const r = document.querySelector('img').getBoundingClientRect();
+                         return [r.left, r.top, r.right, r.bottom]; }"""
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content(page_html)
+            left, _top, right, _bottom = page.evaluate(measure)
+            assert left < 0 and right > 600, "fixture must overflow before the fit"
+            factor = page.evaluate(shooter.FIT_COLLAGE, list(safe))
+            assert 0.15 < factor < 1
+            left, top, right, bottom = page.evaluate(measure)
+            assert left >= safe[3] - 0.5 and right <= 600 - safe[1] + 0.5
+            assert top >= safe[0] - 0.5 and bottom <= 800 - safe[2] + 0.5
+            assert right - left > 0.9 * (600 - safe[1] - safe[3]), "no smaller than it has to be"
+            assert page.evaluate(shooter.FIT_COLLAGE, list(safe)) == 1, "already inside: left alone"
+        finally:
+            browser.close()
+
+
+def test_collage_that_already_fits_is_untouched(shooter):
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content("""<body style="margin:0"><div id="collage"><div class="gcollage"
+              style="position:absolute;left:100px;top:100px;width:300px;height:300px;transform:scale(1.4)">
+              <img style="width:200px;height:200px"
+                   src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div></div>""")
+            assert page.evaluate(shooter.FIT_COLLAGE, [0, 0, 0, 0]) == 1
+            assert "1.4" in page.evaluate("() => document.querySelector('.gcollage').style.transform")
+            page.set_content("<body><div id='collage'></div>")
+            assert page.evaluate(shooter.FIT_COLLAGE, [0, 0, 0, 0]) is None
+        finally:
+            browser.close()

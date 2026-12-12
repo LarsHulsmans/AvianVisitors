@@ -13,15 +13,25 @@ BiRefNet at full quality. Each instant cut is recorded in
 illustrations/cuts.json ({slug: "chroma"}); the upgrade pass clears
 entries as it replaces them, and the menu badge counts what's left.
 
+Pack mode (--pack-id ...) draws the bird in the style of the downloaded art
+pack that is active on the station, for a species that pack does not contain.
+One of the pack's own illustrations is the style reference, so anything the
+pack adds to its birds (a holiday pack's hats, say) carries over. The result
+never touches the included illustrations or their tables: it lives in
+illustrations/pack-art/<pack id>/ with its own tables.json, which
+bundle-assets.php and cutout.php serve for that pack only.
+
 Usage:
     GEMINI_API_KEY=... python3 generate_one.py --sci 'Calypte anna' --com "Anna's Hummingbird"
     ... --force        # re-render even if the illustration exists
+    ... --pack-id ID --pack-name NAME --style-perched PNG --style-flight PNG
 """
 from __future__ import annotations
 import argparse
 import fcntl
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -157,6 +167,157 @@ def record_cut(slug: str, kind: str) -> None:
     CUTS.write_text(json.dumps(cuts, indent=0, sort_keys=True) + "\n")
 
 
+PACK_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,79}")
+PACK_PAPER = (243, 233, 212)   # the warm cream ground the prompt asks for
+PACK_STYLE_SIDE = 768          # long side of the style reference sent along
+
+
+def pack_style_text(pack_name: str) -> tuple[str, str]:
+    """(IMAGE 3 caption, prompt override) for a pack-style render."""
+    name = " ".join(re.sub(r"[^0-9A-Za-z .,&'()+-]+", " ", pack_name).split())[:80] or "this art pack"
+    caption = (
+        f"IMAGE 3 (positive STYLE reference - a finished illustration from the art "
+        f"pack \"{name}\", shown on plain paper). The species in IMAGE 3 is "
+        "irrelevant. Borrow its drawing technique, and any decoration or themed "
+        "accessory its bird wears or carries. DO NOT copy its species, markings, "
+        "pose or proportions.")
+    override = (
+        "### Art pack override\n\n"
+        f"This illustration joins the art pack \"{name}\", and IMAGE 3 is a finished "
+        "illustration from that pack. Wherever the style described above differs "
+        "from IMAGE 3, IMAGE 3 wins: reproduce its line quality, colour handling, "
+        "palette and level of detail so the two could hang side by side as one "
+        "series. If the bird in IMAGE 3 wears or carries a decoration or themed "
+        "accessory (a hat, scarf, ribbon, ornament, garland or similar), give this "
+        "bird the same kind of accessory, drawn the same way, sized and placed so "
+        "it sits naturally on this species; if IMAGE 3 has none, add none. "
+        "Everything else stays as specified: the plain warm cream paper ground "
+        "filling the frame, no scenery, the whole bird and its accessory inside "
+        "the frame with generous padding.")
+    return caption, override
+
+
+def flatten_style_reference(source: Path, destination: Path) -> None:
+    """A pack illustration is a transparent cut-out. Sent as-is its empty
+    pixels read as black, which drags the render's ground dark and breaks
+    the chroma cut, so lay it on the same cream paper the prompt asks for."""
+    with open_source_image(source.read_bytes()) as opened:
+        art = opened.convert("RGBA")
+    scale = min(1.0, (PACK_STYLE_SIDE * 0.84) / max(art.size))
+    if scale < 1.0:
+        art = art.resize((max(1, round(art.width * scale)), max(1, round(art.height * scale))),
+                         Image.LANCZOS)
+    side = round(max(art.size) / 0.84)
+    sheet = Image.new("RGBA", (side, side), (*PACK_PAPER, 255))
+    sheet.alpha_composite(art, ((side - art.width) // 2, (side - art.height) // 2))
+    save_png_atomic(sheet.convert("RGB"), destination)
+
+
+def merge_pack_tables(directory: Path, slugs: list[str]) -> None:
+    """Record geometry for this pack's station-drawn birds. Entries whose
+    picture has gone are dropped, so the table never promises missing art."""
+    path = directory / "tables.json"
+    tables = {"dims": {}, "masks": {}}
+    try:
+        stored = json.loads(path.read_text())
+        if isinstance(stored.get("dims"), dict) and isinstance(stored.get("masks"), dict):
+            tables = {"dims": stored["dims"], "masks": stored["masks"]}
+    except (OSError, ValueError, AttributeError):
+        pass
+    dims, masks = build_masks.build_tables(directory, only=set(slugs))
+    tables["dims"].update(dims)
+    tables["masks"].update(masks)
+    for name in list(tables["dims"]):
+        if name not in tables["masks"] or not (directory / f"{name}.png").is_file():
+            tables["dims"].pop(name, None)
+            tables["masks"].pop(name, None)
+    for name in list(tables["masks"]):
+        if name not in tables["dims"]:
+            tables["masks"].pop(name)
+    durable_atomic_bytes(path, (json.dumps(tables, sort_keys=True) + "\n").encode())
+
+
+def pack_main(args, key: str) -> int:
+    """Draw one species in the active downloaded pack's style."""
+    if not PACK_ID.fullmatch(args.pack_id) or not args.style_perched or not args.style_flight:
+        print("error: pack mode needs a valid --pack-id and both style references",
+              file=sys.stderr)
+        return 2
+    style_sources = {1: Path(args.style_perched), 2: Path(args.style_flight)}
+    sci, com = args.sci.strip(), args.com.strip()
+    slug = pregen.slugify(sci)
+    out_dir = ILLUS / "pack-art" / args.pack_id
+    raw_dir = out_dir / "raw"
+    made: list[str] = []
+    scratch: list[Path] = []
+    write_state(running=True, sci=sci, com=com, step="render", pack=args.pack_id)
+    try:
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        pregen.image_model()
+        prompt = pregen.load_prompt(HERE / "prompt.template.md")
+        notes = pregen.load_species_notes(HERE / "species-notes.json")
+        refs = HERE.parent / "assets" / "references"
+        pos_ref = pregen.ensure_reference(refs, slug, sci, com)
+        anti_key = pregen.select_anti_ref_key(sci)
+        anti = pregen.load_anti_ref(refs, anti_key) if anti_key else None
+        caption, override = pack_style_text(args.pack_name or "")
+
+        # Render first, with no lock held: the two model calls take a minute
+        # or more and nothing on disk changes until both poses are in hand.
+        rendered: dict[str, bytes] = {}
+        have: list[str] = []
+        for pose in (1, 2):
+            fname = f"{slug}.png" if pose == 1 else f"{slug}-{pose}.png"
+            if (out_dir / fname).exists() and not args.force:
+                print(f"[skip] {fname} exists")
+                have.append(fname)
+                continue
+            if rendered:
+                write_state(running=True, sci=sci, com=com, step="render flight",
+                            pack=args.pack_id)
+                time.sleep(args.sleep)
+            style = out_dir / f".style-{secrets.token_hex(6)}.png"
+            scratch.append(style)
+            flatten_style_reference(style_sources[pose], style)
+            rendered[fname] = pregen.gen_one(
+                key, prompt, sci, com, pose,
+                positive_ref=pos_ref,
+                anti_ref=anti, anti_ref_key=anti_key if anti else None,
+                species_note=notes.get(sci),
+                style_ref=style, style_caption=caption, extra_instructions=override)
+
+        # Then publish under the generation lock, the same one the page takes
+        # (shared) while it reads geometry, so it never sees half a bird.
+        write_state(running=True, sci=sci, com=com, step="masks", pack=args.pack_id)
+        generation_lock = build_masks.open_generation_lock(GENERATION_LOCK)
+        fcntl.flock(generation_lock.fileno(), fcntl.LOCK_EX)
+        try:
+            for fname, png in rendered.items():
+                durable_atomic_bytes(raw_dir / fname, png)  # kept for a later re-cut
+                chroma_cut(raw_dir / fname, out_dir / fname)
+                made.append(fname)
+                print(f"[ok] pack-art/{args.pack_id}/{fname} ({len(png) // 1024}KB raw, chroma cut)")
+            if made or have:
+                merge_pack_tables(out_dir, [f[:-4] for f in made + have])
+        finally:
+            fcntl.flock(generation_lock.fileno(), fcntl.LOCK_UN)
+            generation_lock.close()
+    except Exception as e:
+        write_state(running=False, sci=sci, com=com, ok=False, error=str(e), pack=args.pack_id)
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    finally:
+        for path in scratch:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    write_state(running=False, sci=sci, com=com, ok=True, made=made, pack=args.pack_id)
+    print(f"done: {len(made)} rendered for {sci} in pack {args.pack_id}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -165,12 +326,18 @@ def main() -> int:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--sleep", type=float, default=6.0,
                     help="seconds between the two Gemini calls")
+    ap.add_argument("--pack-id", help="draw in this active downloaded pack's style")
+    ap.add_argument("--pack-name", default="")
+    ap.add_argument("--style-perched", help="pack illustration used as the perched style reference")
+    ap.add_argument("--style-flight", help="pack illustration used as the flight style reference")
     args = ap.parse_args()
 
     key = os.environ.get("GEMINI_API_KEY", "")
     if not key:
         print("error: GEMINI_API_KEY required in the environment", file=sys.stderr)
         return 2
+    if args.pack_id:
+        return pack_main(args, key)
 
     # generate.php holds this lock while spawning us. Blocking here is
     # intentional: the API only waits for a live PID, releases its descriptor,
