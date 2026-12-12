@@ -98,13 +98,22 @@ CAPTURE_LAYOUT = """() => {
   return {images, labels, token: c.dataset.frameToken, revision: c.dataset.frameRevision};
 }"""
 
-# The full layout enlarges the collage, and the site sizes a lone bird to fill
-# the collage, so one wide bird (a magpie with its tail out) can end up wider
-# than the panel. Shrink the collage about its own centre until every bird and
-# name sits inside the visible box (the viewport minus the screen margins).
+# Keep the birds and their names inside the visible box (the viewport minus the
+# screen margins). Takes [safe, fill], safe being (top, right, bottom, left).
+#
+# fill false: the full layout enlarges the collage, and the site sizes a lone
+# bird to fill the collage, so one wide bird (a magpie with its tail out) can
+# end up wider than the panel. Shrink the collage about its own centre until
+# everything sits inside the box; never enlarge it.
+#
+# fill true (screen margins are set): the box is the space the birds may use,
+# so scale the collage up or down until the group touches the box on its
+# tighter axis, and centre it in the box.
+#
 # Returns the factor applied: 1 when nothing needed to change, null when there
 # is nothing to measure.
-FIT_COLLAGE = """safe => {
+FIT_COLLAGE = """args => {
+  const safe = args[0], fill = !!args[1];
   const c = document.querySelector('#collage .gcollage') || document.querySelector('.gcollage');
   if (!c) return null;
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -116,10 +125,36 @@ FIT_COLLAGE = """safe => {
   }
   if (!(r > l && b > t)) return null;
   const box = {l: safe[3], t: safe[0], r: innerWidth - safe[1], b: innerHeight - safe[2]};
-  const slack = 0.5;
-  if (l >= box.l - slack && t >= box.t - slack && r <= box.r + slack && b <= box.b + slack) return 1;
+  const now = new DOMMatrixReadOnly(getComputedStyle(c).transform);
+  const scaleNow = Number.isFinite(now.a) && now.a > 0 ? now.a : 1;
   const cr = c.getBoundingClientRect();
   const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+  if (fill) {
+    if (!c.querySelector('.gtile')) return null;
+    const bw = box.r - box.l, bh = box.b - box.t;
+    if (!(bw > 8 && bh > 8)) return null;
+    const k = Math.min(bw / (r - l), bh / (b - t)) * 0.996;
+    if (!(k > 0.15 && k < 8)) return null;
+    const ax = (l + r) / 2, ay = (t + b) / 2;
+    const bx = (box.l + box.r) / 2, by = (box.t + box.b) / 2;
+    if (Math.abs(k - 1) < 0.004 && Math.abs(ax - bx) < 0.5 && Math.abs(ay - by) < 0.5) return 1;
+    // translate(e, f) scale(s) about the element's centre: a point p lands on
+    // centre + (e, f) + s * (p - centre). Solve for the box centre.
+    const e = (Number.isFinite(now.e) ? now.e : 0) + (bx - cx) - k * (ax - cx);
+    const f = (Number.isFinite(now.f) ? now.f : 0) + (by - cy) - k * (ay - cy);
+    // The collage's ancestors clip to their own box, which the full layout can
+    // shift away from the margin box; the names are painted by the browser, so
+    // a clipping ancestor would cut them.
+    for (let p = c.parentElement; p && !p.classList.contains('stage'); p = p.parentElement) {
+      p.style.setProperty('overflow', 'visible', 'important');
+    }
+    c.style.setProperty('transform',
+      'translate(' + e.toFixed(2) + 'px,' + f.toFixed(2) + 'px) scale(' + (scaleNow * k).toFixed(4) + ')', 'important');
+    c.style.setProperty('transform-origin', 'center center', 'important');
+    return k;
+  }
+  const slack = 0.5;
+  if (l >= box.l - slack && t >= box.t - slack && r <= box.r + slack && b <= box.b + slack) return 1;
   let k = 1;
   const limit = (edge, wall, centre) => {
     const reach = Math.abs(edge - centre), room = Math.abs(wall - centre);
@@ -130,9 +165,7 @@ FIT_COLLAGE = """safe => {
   if (t < box.t) limit(t, box.t, cy);
   if (b > box.b) limit(b, box.b, cy);
   if (!(k > 0.15 && k < 1)) return k >= 1 ? 1 : null;
-  const now = new DOMMatrixReadOnly(getComputedStyle(c).transform);
-  const scale = (Number.isFinite(now.a) && now.a > 0 ? now.a : 1) * k * 0.995;
-  c.style.setProperty('transform', 'scale(' + scale.toFixed(4) + ')', 'important');
+  c.style.setProperty('transform', 'scale(' + (scaleNow * k * 0.995).toFixed(4) + ')', 'important');
   c.style.setProperty('transform-origin', 'center center', 'important');
   return k;
 }"""
@@ -255,6 +288,17 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
     # settings put it, whatever the margins are.
     safe_top, safe_right, safe_bottom, safe_left = (max(0, int(v)) for v in (safe_px or (0, 0, 0, 0)))
     safe_padding = f"{safe_top}px {safe_right}px {safe_bottom}px {safe_left}px"
+    # With margins set the birds are packed for the margin box itself: give the
+    # collage exactly that box's shape (at the 1.4 enlargement the lettering is
+    # tuned for), so the page fills the box and not a wider area that is then
+    # shrunk to fit. FIT_COLLAGE places and scales the result onto the box.
+    fill_css = ""
+    if safe_top or safe_right or safe_bottom or safe_left:
+        fill_css = (
+            f".gcollage {{ flex: 0 0 auto !important; max-height: none !important;"
+            f" width: calc((100vw - {safe_left + safe_right}px) / 1.4) !important;"
+            f" height: calc((100vh - {safe_top + safe_bottom}px) / 1.4) !important; }}"
+        )
     if pad_top == 0 and pad_side == 0 and pad_bottom == 0:
         css = (
             f".stage {{ position: relative !important; padding: {safe_padding} !important; box-sizing: border-box !important; "
@@ -267,7 +311,7 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
             ".gcollage, .gcollage * { max-height: 100% !important; }"
             ".gcollage img { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; }"
         )
-        return css
+        return css + fill_css
     if pad_side == 0 and pad_bottom == 0 and pad_top >= 80:
         shift = int(full_y_shift_px or 0)
         collage_vh = int(full_collage_vh or 140)
@@ -290,6 +334,7 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
             ".gcollage, .gcollage * { max-height: 100% !important; }"
             ".gcollage img { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; }"
         )
+        css += fill_css
         if lowercase:
             css += ".static-head h1 { text-transform: none !important; }"
         return css
@@ -528,12 +573,61 @@ def _make_bundle_assets_handler(provider, errors=None):
     return handler
 
 
-def _make_js_handler(xbias, ybias, count_exp, pad, label_min_px, auth, misses):
+# With screen margins set, the birds may use the whole margin box. The page
+# sizes a collage to a share of its area (under half), which leaves most of the
+# box empty, so the capture asks for birds this many times larger by area and
+# lets the page's own shrink-and-repack loop bring them down, 7% a pass, to the
+# first size at which every bird fits. Relative sizes are unchanged: the budget
+# and the per-bird floor both scale with the area.
+FILL_AREA_BOOST = 2.4
+FILL_PACK_PASSES = 40
+# Every bird keeps its name, and a name has a smallest legible size, so a busy
+# day in a small box cannot be laid out at the usual 1.4 enlargement: there is
+# no room for all the lettering and the page never finishes. Give each bird at
+# least this much of the collage (CSS px², before enlargement) by enlarging a
+# crowded collage less, which makes its lettering smaller on the panel.
+FILL_AREA_PER_BIRD = 7000
+FILL_SCALE_RANGE = (0.6, 1.4)
+
+# Sizes the collage for the number of birds about to be drawn: the margin box's
+# shape, at an enlargement that leaves room for every name. Runs inside the
+# page's render, before it measures the collage. %s: [top, right, bottom, left].
+FILL_SIZE_JS = """window.__frameFillSize = function (n) {
+  var safe = %s, c = document.getElementById('collage');
+  if (!c) return;
+  var bw = innerWidth - safe[1] - safe[3], bh = innerHeight - safe[0] - safe[2];
+  if (!(bw > 8 && bh > 8)) return;
+  var s = Math.sqrt(bw * bh / (Math.max(1, n) * """ + str(FILL_AREA_PER_BIRD) + """));
+  s = Math.max(""" + str(FILL_SCALE_RANGE[0]) + """, Math.min(""" + str(FILL_SCALE_RANGE[1]) + """, s));
+  c.style.setProperty('width', (bw / s).toFixed(2) + 'px', 'important');
+  c.style.setProperty('height', (bh / s).toFixed(2) + 'px', 'important');
+  c.style.setProperty('transform', 'scale(' + s.toFixed(4) + ')', 'important');
+  c.style.setProperty('transform-origin', 'center center', 'important');
+};"""
+
+
+def _fill_collage(js):
+    """Pack the collage as large as the page's own packer can fit it."""
+    grown, a = re.subn(r"var vpArea = W \* H;", f"var vpArea = W * H * {FILL_AREA_BOOST};", js)
+    grown, b = re.subn(r"for \(var iter = 0; iter < 10; iter\+\+\)",
+                       f"for (var iter = 0; iter < {FILL_PACK_PASSES}; iter++)", grown)
+    grown, c = re.subn(r"var W = collage\.clientWidth, H = collage\.clientHeight;",
+                       "if (window.__frameFillSize) window.__frameFillSize(items.length);"
+                       " var W = collage.clientWidth, H = collage.clientHeight;", grown)
+    # All or nothing: larger birds without the extra passes, or without room
+    # for their names, would leave some unplaced. A page without these lines is
+    # still scaled to the box afterwards.
+    return grown if a == 1 and b == 1 and c == 1 else js
+
+
+def _make_js_handler(xbias, ybias, count_exp, pad, label_min_px, auth, misses, fill=False):
     """Rewrite the collage tunables inside the page's apt.js at capture time."""
     def handler(route):
         try:
             kw = {"headers": {**route.request.headers, "authorization": auth}} if auth else {}
             js = route.fetch(**kw).text()
+            if fill:
+                js = _fill_collage(js)
             for pat, repl in ((r"var xBias = narrow \? 1 : T\.ellipseAspectBias;", f"var xBias = {xbias};"),
                               (r"var yBias = narrow \? 1\.7 : 1;", f"var yBias = {ybias};"),
                               (r"countExp:\s*[\d.]+,", f"countExp: {count_exp},"),
@@ -594,9 +688,20 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                 observed = {}
                 page.route("**/birdnet-api.php**", _make_api_handler(
                     small_floor, window_hours, auth, species, observed, window_today=window_today))
+                # Screen margins on the full layout: the birds get the whole
+                # margin box, packed to its shape and as large as they fit.
+                safe = [max(0, int(v)) for v in (safe_px or (0, 0, 0, 0))]
+                fill = any(safe)
+                if fill:
+                    box_w, box_h = vw - safe[1] - safe[3], vh - safe[0] - safe[2]
+                    if box_w > 8 and box_h > 8:
+                        cluster_xbias = round(max(1.0, min(3.0, box_w / box_h)), 3)
+                        cluster_ybias = round(max(1.0, min(3.0, box_h / box_w)), 3)
+                    else:
+                        fill = False
                 page.route("**/apt.js*", _make_js_handler(
                     cluster_xbias, cluster_ybias, count_exp, cluster_pad,
-                    label_min_px, auth, misses))
+                    label_min_px, auth, misses, fill=fill))
                 if bird_names:
                     hand_font = os.path.realpath(os.path.join(
                         os.path.dirname(__file__), "..", "avian", "frontend", "fonts", "Caveat.ttf"))
@@ -635,6 +740,7 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                                             full_collage_vh, full_text_y_px, safe_px)
                 page.add_init_script(
                     "window.__avianFrameCapture=true;"
+                    + (FILL_SIZE_JS % json.dumps(safe) if fill else "") +
                     "document.addEventListener('DOMContentLoaded',function(){"
                     "var s=document.createElement('style');s.textContent=" + json.dumps(css) +
                     ";document.head.appendChild(s);});")
@@ -694,8 +800,9 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                     else:
                         page.evaluate("(t) => { const e = document.querySelector('.empty'); if (e) e.textContent = t; }", empty_text)
                     # After the titles are final: keep the collage inside the
-                    # panel. FRAME_STABLE below then waits out this change.
-                    page.evaluate(FIT_COLLAGE, [max(0, int(v)) for v in (safe_px or (0, 0, 0, 0))])
+                    # panel, or with margins set fit it to the margin box.
+                    # FRAME_STABLE below then waits out this change.
+                    page.evaluate(FIT_COLLAGE, [safe, fill])
                     page.wait_for_function("""async () => {
                       await Promise.all([...document.querySelectorAll('#collage img')].map(i => i.decode()));
                       await document.fonts.ready;

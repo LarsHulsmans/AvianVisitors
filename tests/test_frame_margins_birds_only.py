@@ -105,3 +105,59 @@ def test_layout_uses_the_capture_and_keeps_the_old_backstop_for_ready_made_pictu
     assert ink_box(whole, INK)[1] >= 292
     cfg.update(margin_left=0, margin_top=0, margin_right=0, margin_bottom=0)
     assert display._layout_image(cfg, img, None, None).tobytes() == img.tobytes()
+
+
+def test_margins_shape_the_collage_like_the_margin_box(shoot):
+    plain = full_layout_css(shoot, None)
+    with_margins = full_layout_css(shoot, (146, 50, 15, 50))
+    rule = "width: calc((100vw - 100px) / 1.4) !important; height: calc((100vh - 161px) / 1.4) !important;"
+    assert rule in with_margins
+    assert "100vw" not in plain, "no margins: the collage keeps the page's own sizing"
+    # The same holds for the title-less variant of the full layout.
+    bare = shoot._frame_layout_css(42, 18, False, 0, 0, 0, 52, 14, "center", False, False, 0,
+                                   safe_px=(146, 50, 15, 50))
+    assert rule in bare
+
+
+def test_fill_rewrites_the_page_script_the_frame_is_shipped_with(shoot):
+    js = (ROOT / "avian/frontend/apt.js").read_text()
+    grown = shoot._fill_collage(js)
+    assert grown != js
+    assert f"var vpArea = W * H * {shoot.FILL_AREA_BOOST};" in grown
+    assert f"for (var iter = 0; iter < {shoot.FILL_PACK_PASSES}; iter++)" in grown
+    assert "var vpArea = W * H;" not in grown
+    assert ("if (window.__frameFillSize) window.__frameFillSize(items.length);"
+            " var W = collage.clientWidth, H = collage.clientHeight;") in grown
+    assert shoot.FILL_AREA_BOOST > 1 and shoot.FILL_PACK_PASSES > 10
+
+
+def test_fill_changes_nothing_unless_every_line_is_found(shoot):
+    # Larger birds without the extra repack passes, or without room for their
+    # names, would leave birds unplaced, so an unfamiliar page script is left
+    # exactly as it was.
+    area = "var vpArea = W * H;"
+    loop = "for (var iter = 0; iter < 10; iter++) {}"
+    size = "var W = collage.clientWidth, H = collage.clientHeight;"
+    assert shoot._fill_collage(size + area + loop) != size + area + loop
+    for missing in (area, loop, size):
+        partial = "".join(part for part in (size, area, loop) if part is not missing)
+        assert shoot._fill_collage(partial) == partial
+    assert shoot._fill_collage("") == ""
+
+
+@pytest.mark.parametrize("birds, expected", [(1, 1.4), (23, 1.4), (40, 1.0815), (500, 0.6)])
+def test_crowded_collage_is_enlarged_less_to_leave_room_for_names(shoot, birds, expected):
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content('<body style="margin:0"><div id="collage" style="position:absolute"></div>')
+            page.evaluate(shoot.FILL_SIZE_JS % "[135, 50, 10, 50]")  # a 500 x 655 box
+            width, height, transform = page.evaluate("""n => { window.__frameFillSize(n);
+              const c = document.getElementById('collage');
+              return [c.clientWidth, c.clientHeight, c.style.transform]; }""", birds)
+            assert abs(float(re.fullmatch(r"scale\(([\d.]+)\)", transform).group(1)) - expected) < 1e-4
+            assert abs(width - 500 / expected) <= 1 and abs(height - 655 / expected) <= 1
+        finally:
+            browser.close()

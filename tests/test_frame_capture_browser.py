@@ -677,13 +677,13 @@ def test_oversized_collage_is_shrunk_into_the_visible_box(shooter, safe):
             page.set_content(page_html)
             left, _top, right, _bottom = page.evaluate(measure)
             assert left < 0 and right > 600, "fixture must overflow before the fit"
-            factor = page.evaluate(shooter.FIT_COLLAGE, list(safe))
+            factor = page.evaluate(shooter.FIT_COLLAGE, [list(safe), False])
             assert 0.15 < factor < 1
             left, top, right, bottom = page.evaluate(measure)
             assert left >= safe[3] - 0.5 and right <= 600 - safe[1] + 0.5
             assert top >= safe[0] - 0.5 and bottom <= 800 - safe[2] + 0.5
             assert right - left > 0.9 * (600 - safe[1] - safe[3]), "no smaller than it has to be"
-            assert page.evaluate(shooter.FIT_COLLAGE, list(safe)) == 1, "already inside: left alone"
+            assert page.evaluate(shooter.FIT_COLLAGE, [list(safe), False]) == 1, "already inside: left alone"
         finally:
             browser.close()
 
@@ -697,9 +697,121 @@ def test_collage_that_already_fits_is_untouched(shooter):
               style="position:absolute;left:100px;top:100px;width:300px;height:300px;transform:scale(1.4)">
               <img style="width:200px;height:200px"
                    src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></div></div>""")
-            assert page.evaluate(shooter.FIT_COLLAGE, [0, 0, 0, 0]) == 1
+            assert page.evaluate(shooter.FIT_COLLAGE, [[0, 0, 0, 0], False]) == 1
             assert "1.4" in page.evaluate("() => document.querySelector('.gcollage').style.transform")
             page.set_content("<body><div id='collage'></div>")
-            assert page.evaluate(shooter.FIT_COLLAGE, [0, 0, 0, 0]) is None
+            assert page.evaluate(shooter.FIT_COLLAGE, [[0, 0, 0, 0], False]) is None
         finally:
             browser.close()
+
+
+GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+ART_BOX = """() => { let l = 1e9, t = 1e9, r = -1e9, b = -1e9;
+  for (const e of document.querySelectorAll('.gcollage img, .gtile-label text')) {
+    const q = e.getBoundingClientRect();
+    l = Math.min(l, q.left); t = Math.min(t, q.top); r = Math.max(r, q.right); b = Math.max(b, q.bottom); }
+  return [l, t, r, b]; }"""
+
+
+@pytest.mark.parametrize("birds", [
+    # (left, top, width, height) of the two birds inside a 300 x 300 collage
+    ((100, 120, 60, 40), (150, 170, 50, 30)),     # a small group, off centre: grows
+    ((-200, 40, 700, 120), (20, 170, 50, 30)),    # far too wide: shrinks
+    ((120, -300, 40, 900), (150, 170, 50, 30)),   # far too tall: shrinks
+])
+def test_margin_box_is_filled_by_the_birds(shooter, birds):
+    """With margins set the group touches the box on its tighter axis, centred."""
+    safe = (135, 50, 10, 50)  # top, right, bottom, left
+    box = (50, 135, 550, 790)
+    tiles = "".join(
+        f'<button class="gtile" style="position:absolute;left:{x}px;top:{y}px;width:{w}px;height:{h}px;border:0;padding:0">'
+        f'<img style="width:100%;height:100%" src="{GIF}"></button>' for x, y, w, h in birds)
+    page_html = f"""<!doctype html><body style="margin:0"><div class="stage" style="position:absolute;inset:0">
+      <div class="views" style="position:absolute;left:50px;top:175px;width:500px;height:655px;overflow:hidden">
+        <div id="collage" class="gcollage" style="position:absolute;left:100px;top:150px;width:300px;height:300px;transform:scale(1.4);transform-origin:center center">{tiles}</div>
+      </div></div>"""
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content(page_html)
+            before = page.evaluate(ART_BOX)
+            factor = page.evaluate(shooter.FIT_COLLAGE, [list(safe), True])
+            assert factor and factor != 1
+            left, top, right, bottom = page.evaluate(ART_BOX)
+            assert left >= box[0] - 0.01 and top >= box[1] - 0.01 and right <= box[2] + 0.01 and bottom <= box[3] + 0.01
+            width_used, height_used = (right - left) / 500, (bottom - top) / 655
+            assert max(width_used, height_used) > 0.99, "as large as the box allows"
+            assert abs((left + right) / 2 - 300) < 0.6 and abs((top + bottom) / 2 - 462.5) < 0.6, "centred in the box"
+            # The same proportions, only larger or smaller.
+            assert abs((right - left) / (bottom - top) - (before[2] - before[0]) / (before[3] - before[1])) < 0.01
+            # The collage's ancestors must not cut names that now sit outside them.
+            assert page.evaluate("() => getComputedStyle(document.querySelector('.views')).overflow") == "visible"
+            assert page.evaluate(shooter.FIT_COLLAGE, [list(safe), True]) == 1, "a second pass changes nothing"
+            assert page.evaluate(ART_BOX) == [left, top, right, bottom]
+        finally:
+            browser.close()
+
+
+def test_margin_box_fill_leaves_the_empty_nest_alone(shooter):
+    with pw.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 600, "height": 800})
+            page.set_content(f"""<body style="margin:0"><div id="collage" class="gcollage"
+              style="position:absolute;left:200px;top:300px;width:200px;height:200px">
+              <div class="empty-nest"><img class="nest-img" style="width:120px;height:90px" src="{GIF}"></div></div>""")
+            assert page.evaluate(shooter.FIT_COLLAGE, [[135, 50, 10, 50], True]) is None
+            assert page.evaluate("() => document.querySelector('.gcollage').style.transform") == ""
+        finally:
+            browser.close()
+
+
+FULL_LAYOUT = dict(pad_top_px=100, pad_side_px=0, pad_bottom_px=0, mat=0.0, title_gap_px=0,
+                   full_y_shift_px=40, full_collage_vh=140, full_text_y_px=-60)
+
+
+@pytest.mark.parametrize("many, safe", [
+    (False, (135, 50, 10, 50)),    # one bird, the tall box of a 13.3-inch frame's mat
+    (True, (135, 50, 10, 50)),     # a busy day in the same box
+    (True, (200, 20, 300, 20)),    # a box wider than it is tall
+])
+def test_capture_draws_the_birds_as_large_as_the_margin_box_allows(shooter, station, tmp_path, many, safe):
+    url, _started, state, _bird = station
+    state.update(release_after=0, many=many)
+    capture = {}
+    shooter.shoot(url, str(tmp_path / "shot.png"), bird_names=True, timeout_ms=30000,
+                  safe_px=safe, capture=capture, **FULL_LAYOUT)
+    top, right, bottom, left = (2 * v for v in safe)  # the capture is at device scale 2
+    box = (left, top, 1200 - right, 1600 - bottom)
+    art = capture["art_box"]
+    assert capture["art_size"] == (1200, 1600)
+    assert art[0] >= box[0] - 1 and art[1] >= box[1] - 1 and art[2] <= box[2] + 1 and art[3] <= box[3] + 1
+    used = ((art[2] - art[0]) / (box[2] - box[0]), (art[3] - art[1]) / (box[3] - box[1]))
+    # Names count towards the fit but are not part of art_box, hence the slack.
+    assert max(used) > 0.9, used
+    if many:
+        assert len(capture["species"]) == 23
+        assert min(used) > 0.8, f"a flock fills the box both ways: {used}"
+
+
+def test_capture_without_margins_keeps_the_collage_as_the_page_sized_it(shooter, station, tmp_path):
+    url, _started, state, _bird = station
+    state.update(release_after=0, many=True)
+    plain, filled = {}, {}
+    shooter.shoot(url, str(tmp_path / "plain.png"), timeout_ms=30000, capture=plain, **FULL_LAYOUT)
+    shooter.shoot(url, str(tmp_path / "filled.png"), timeout_ms=30000, capture=filled,
+                  safe_px=(135, 50, 10, 50), **FULL_LAYOUT)
+    area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
+    assert area(plain["art_box"]) < 0.8 * 1200 * 1600, "no margins: the page's own airy sizing"
+    box_area = (1200 - 200) * (1600 - 290)
+    assert area(filled["art_box"]) > 0.8 * box_area
+
+
+def test_empty_nest_is_still_captured_with_margins(shooter, station, tmp_path):
+    url, _started, state, _bird = station
+    state.update(release_after=0, empty=True)
+    output = tmp_path / "shot.png"
+    shooter.shoot(url, str(output), timeout_ms=30000, safe_px=(135, 50, 10, 50), **FULL_LAYOUT)
+    with Image.open(output) as image:
+        assert image.size == (1200, 1600)
