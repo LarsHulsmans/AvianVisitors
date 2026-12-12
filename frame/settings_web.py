@@ -14,8 +14,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Iterable
@@ -422,6 +424,59 @@ def _refresh_now(config_path: Path, extra: Iterable[str] = ("--force",)) -> None
     )
 
 
+class PanelQueue:
+    """Runs boundary-mode pictures on the panel one at a time, newest wins.
+
+    The e-ink panel needs about half a minute per picture, far slower than a
+    slider moves. Queuing every change would leave the frame minutes behind,
+    so only the latest request is kept while a picture is being drawn. Leaving
+    boundary mode goes through the same queue: it must come after any boundary
+    picture already on its way, or that picture would land on top of the birds.
+    """
+
+    REDRAW = ("--force",)
+
+    def __init__(self, config_path: Path, run=None) -> None:
+        self.config_path = config_path
+        self._run = run or self._run_display
+        self._lock = threading.Lock()
+        self._pending: tuple[str, ...] | None = None
+        self._busy = False
+
+    def _run_display(self, extra: tuple[str, ...]) -> None:
+        subprocess.run(
+            [sys.executable, str(FRAME_DIR / "display.py"), "--config", str(self.config_path),
+             "--wait-lock", *extra],
+            cwd=str(FRAME_DIR), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=600, check=False,
+        )
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._busy
+
+    def submit(self, extra: Iterable[str]) -> None:
+        with self._lock:
+            self._pending = tuple(extra)
+            if self._busy:
+                return
+            self._busy = True
+        threading.Thread(target=self._work, name="panel-queue", daemon=True).start()
+
+    def _work(self) -> None:
+        while True:
+            with self._lock:
+                extra, self._pending = self._pending, None
+                if extra is None:
+                    self._busy = False
+                    return
+            try:
+                self._run(extra)
+            except Exception:  # noqa: BLE001 - one failed picture must not stop the queue
+                pass
+
+
 def _field_value(config: dict[str, Any], name: str) -> Any:
     value = config.get(name)
     if value is None:
@@ -663,11 +718,18 @@ def _render_margin_editor(config: dict[str, Any]) -> str:
             <button type="button" data-margin-action="save">Save only</button>
             <button type="button" data-margin-action="reset">Undo changes</button>
           </div>
-          <details class="inline-help">
-            <summary>Find the right values on the frame itself</summary>
-            <p class="hint">Shows the red box and a ruler from each edge on the real frame (takes about a minute). Read the first number you can see next to the inner frame on each side, set that side a little higher, and save. The normal picture returns when you save and redraw, or by itself within 15 minutes.</p>
-            <button type="button" data-margin-action="show">Show red box and rulers on the frame</button>
-          </details>
+          <div class="boundary-mode" id="boundary-mode" data-on="false">
+            <div class="boundary-head">
+              <h3>Boundary mode</h3>
+              <span class="pill" id="boundary-pill" hidden>On</span>
+            </div>
+            <p class="hint">Puts the red box on the frame itself, with a ruler from each edge, so you can set it against the real inner frame. While it is on, the frame redraws the box each time you move a slider. A redraw takes about half a minute.</p>
+            <p class="hint small" id="boundary-note" hidden>The frame keeps showing the red box until you turn this off or press "Save and redraw frame". It turns itself off after 30 minutes without changes.</p>
+            <div class="button-row">
+              <button type="button" data-margin-action="boundary_on" id="boundary-on">Turn on boundary mode</button>
+              <button type="button" data-margin-action="boundary_off" id="boundary-off" hidden>Turn off and show the birds</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -886,10 +948,19 @@ class SettingsHandler(BaseHTTPRequestHandler):
                 else:
                     data_json = {k: v[0] for k, v in form().items()}
                 action = str(data_json.get("action", "save"))
-                if action == "show":
-                    margins = self.app.show_margin_guides(data_json)
-                    self._finish("/", "Showing the red box and rulers on the frame. This takes about a minute.",
-                                 extra={"margins": margins, "redraw": True})
+                if action in ("boundary_on", "boundary_update", "show"):
+                    margins = self.app.show_boundary(data_json)
+                    self._finish(
+                        "/",
+                        "Boundary mode on. The red box appears on the frame in about half a minute."
+                        if action != "boundary_update" else "Updating the red box on the frame…",
+                        extra={"margins": margins, "boundary": True},
+                    )
+                    return
+                if action == "boundary_off":
+                    self.app.leave_boundary()
+                    self._finish("/", "Boundary mode off. Redrawing the birds…",
+                                 extra={"boundary": False, "redraw": True})
                     return
                 margins = self.app.save_margins(data_json)
                 redraw = action == "save_refresh"
@@ -976,6 +1047,11 @@ class SettingsHandler(BaseHTTPRequestHandler):
 class SettingsApp:
     config_path: Path
     frame_dir: Path = FRAME_DIR
+    panel_queue: Any = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.panel_queue is None:
+            self.panel_queue = PanelQueue(self.config_path)
 
     @property
     def css_path(self) -> Path:
@@ -1140,7 +1216,12 @@ class SettingsApp:
             tomllib.load(f)
 
     def trigger_refresh(self) -> None:
-        _refresh_now(self.config_path)
+        # A normal redraw also ends boundary mode. While a boundary picture is
+        # still being drawn it has to wait its turn behind that picture.
+        if self.panel_queue.busy:
+            self.panel_queue.submit(PanelQueue.REDRAW)
+        else:
+            _refresh_now(self.config_path)
 
     # ----- screen margins --------------------------------------------------
     def _margins_from(self, values: dict[str, Any], fallback: dict[str, Any]) -> dict[str, int]:
@@ -1163,12 +1244,17 @@ class SettingsApp:
             tomllib.load(f)
         return margins
 
-    def show_margin_guides(self, values: dict[str, Any]) -> dict[str, int]:
-        """Draw the (possibly unsaved) margins and rulers on the real panel."""
+    def show_boundary(self, values: dict[str, Any]) -> dict[str, int]:
+        """Boundary mode: draw the (possibly unsaved) margins and rulers on the
+        real panel and keep them there until the mode is left."""
         margins = self._margins_from(values, self.current_config())
         spec = ",".join(str(margins[k]) for k in ("margin_left", "margin_top", "margin_right", "margin_bottom"))
-        _refresh_now(self.config_path, ("--show-margins", spec))
+        self.panel_queue.submit(("--show-margins", spec, "--hold-boundary"))
         return margins
+
+    def leave_boundary(self) -> None:
+        """Put the normal picture back on the panel."""
+        self.panel_queue.submit(PanelQueue.REDRAW)
 
     # ----- live status -----------------------------------------------------
     def preview_path(self) -> Path:
@@ -1184,9 +1270,11 @@ class SettingsApp:
         except (OSError, ValueError):
             rendering = False
         last_refresh = 0.0
+        boundary_until = 0.0
         try:
             state = json.loads(Path(os.path.expanduser(cfg.get("state", "~/.birdframe/state.json"))).read_text())
             last_refresh = float(state.get("last_refresh") or 0)
+            boundary_until = float(state.get("boundary_until") or 0)
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -1194,7 +1282,9 @@ class SettingsApp:
         except OSError:
             preview_version = 0
         return {
-            "rendering": rendering,
+            "rendering": rendering or self.panel_queue.busy,
+            "boundary": boundary_until > time.time(),
+            "boundary_until": boundary_until,
             "last_refresh": last_refresh,
             "preview_version": preview_version,
             "content_mode": cfg.get("content_mode", "birds"),

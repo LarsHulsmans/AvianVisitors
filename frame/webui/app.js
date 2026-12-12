@@ -119,7 +119,7 @@ function setStatus(state, text) {
 function expectRedraw() {
   // A redraw starts a moment after the request; show it right away.
   status.waitingUntil = Date.now() + 20000;
-  setStatus('busy', 'Redrawing the frame…');
+  setStatus('busy', boundary.on ? 'Drawing the red box on the frame…' : 'Redrawing the frame…');
   schedulePoll(1500);
 }
 
@@ -135,21 +135,28 @@ async function pollStatus() {
     const data = await response.json();
     status.failures = 0;
     const waiting = Date.now() < status.waitingUntil;
+    // The frame itself says whether it is holding the red box, so the page
+    // stays right after a reload, on a second device, or once the hold ends.
+    const sending = Date.now() < boundary.settleUntil;
+    if (!sending) setBoundaryMode(Boolean(data.boundary) || (boundary.on && (data.rendering || waiting)));
+    const drawing = boundary.on ? 'Drawing the red box on the frame…' : 'Redrawing the frame…';
     if (data.rendering) {
       status.waitingUntil = 0;
-      setStatus('busy', 'Redrawing the frame…');
+      setStatus('busy', drawing);
     } else if (waiting) {
-      setStatus('busy', 'Redrawing the frame…');
+      setStatus('busy', drawing);
+    } else if (boundary.on) {
+      setStatus('idle', 'Boundary mode: the red box is on the frame');
     } else {
       setStatus('idle', `Frame drawn ${formatWhen(data.last_refresh)}`);
     }
-    if (status.rendering && !data.rendering) toast('Frame updated');
+    if (status.rendering && !data.rendering) toast(boundary.on ? 'Red box updated on the frame' : 'Frame updated');
     status.rendering = Boolean(data.rendering);
     if (data.preview_version !== status.previewVersion) {
       status.previewVersion = data.preview_version;
       loadMarginPreview(data.preview_version);
     }
-    schedulePoll(data.rendering || waiting ? 2000 : 8000);
+    schedulePoll(data.rendering || waiting ? 2000 : (boundary.on ? 4000 : 8000));
   } catch (error) {
     status.failures += 1;
     setStatus('offline', 'Frame not reachable');
@@ -159,6 +166,54 @@ async function pollStatus() {
 
 /* ---------- screen margins ---------- */
 const MARGIN_NAMES = ['margin_left', 'margin_top', 'margin_right', 'margin_bottom'];
+
+/* Boundary mode: the frame shows the red box and rulers, and follows the
+   sliders. The panel needs about half a minute per picture, so a change is
+   sent only once the sliders have been still for a moment, and the frame
+   keeps just the newest one. */
+const boundary = { on: false, timer: 0, sent: '', settleUntil: 0 };
+const BOUNDARY_SETTLE_MS = 1200;
+
+function setBoundaryMode(on) {
+  boundary.on = on;
+  const block = $('#boundary-mode');
+  if (!block) return;
+  block.dataset.on = String(on);
+  const show = (selector, visible) => { const node = $(selector); if (node) node.hidden = !visible; };
+  show('#boundary-pill', on);
+  show('#boundary-note', on);
+  show('#boundary-off', on);
+  show('#boundary-on', !on);
+  if (!on) { clearTimeout(boundary.timer); boundary.sent = ''; }
+}
+
+function boundaryKey() {
+  const values = marginValues();
+  return MARGIN_NAMES.map((name) => values[name]).join(',');
+}
+
+function queueBoundaryUpdate() {
+  if (!boundary.on) return;
+  clearTimeout(boundary.timer);
+  boundary.timer = setTimeout(async () => {
+    const key = boundaryKey();
+    if (!boundary.on || key === boundary.sent) return;
+    boundary.sent = key;
+    boundary.settleUntil = Date.now() + 4000;
+    try {
+      const response = await fetch('/api/margins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+        body: JSON.stringify({ action: 'boundary_update', ...marginValues() }),
+      });
+      if (!response.ok) throw new Error('update failed');
+      expectRedraw();
+    } catch (error) {
+      boundary.sent = '';
+      toast('Could not update the red box on the frame', 'error');
+    }
+  }, BOUNDARY_SETTLE_MS);
+}
 
 function marginInputs() {
   const inputs = {};
@@ -220,6 +275,7 @@ async function marginAction(action, button) {
   if (action === 'reset') {
     MARGIN_NAMES.forEach((name) => { if (inputs[name]) inputs[name].value = inputs[name].dataset.saved; });
     drawMarginBox();
+    queueBoundaryUpdate();
     return;
   }
   const buttons = $$('[data-margin-action]');
@@ -233,7 +289,17 @@ async function marginAction(action, button) {
     });
     const payload = await response.json();
     if (!response.ok || payload.ok === false) throw new Error(payload.error || 'Could not save the margins');
-    if (action !== 'show' && payload.margins) {
+    if (action === 'boundary_on' || action === 'boundary_off') {
+      boundary.settleUntil = Date.now() + 4000;
+      setBoundaryMode(action === 'boundary_on');
+      boundary.sent = action === 'boundary_on' ? boundaryKey() : '';
+      if (action === 'boundary_on') expectRedraw();
+    } else if (action === 'save_refresh') {
+      // A normal redraw puts the birds back, which ends boundary mode.
+      boundary.settleUntil = Date.now() + 4000;
+      setBoundaryMode(false);
+    }
+    if ((action === 'save' || action === 'save_refresh') && payload.margins) {
       MARGIN_NAMES.forEach((name) => {
         if (!inputs[name]) return;
         inputs[name].value = String(payload.margins[name]);
@@ -259,6 +325,7 @@ function wireMargins() {
     // One paint per animation frame keeps dragging smooth on a phone.
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(drawMarginBox);
+    queueBoundaryUpdate();
   };
   MARGIN_NAMES.forEach((name) => {
     const input = inputs[name];

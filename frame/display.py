@@ -681,8 +681,24 @@ def _save_last_panel(cfg, img):
         print(f"could not save the panel preview: {error}", file=sys.stderr)
 
 
-def show_margin_guides(cfg, margins=None):
-    """Push the calibration picture (current image + red margin lines + rulers)."""
+# Boundary mode keeps the red box on the panel while the margins are being
+# set. It ends with the next forced redraw, or by itself after this long so a
+# forgotten browser tab cannot leave the frame showing rulers for good.
+BOUNDARY_HOLD_SECONDS = 30 * 60
+
+
+def boundary_mode_active(state, now=None):
+    try:
+        return float(state.get("boundary_until") or 0) > (time.time() if now is None else now)
+    except (TypeError, ValueError):
+        return False
+
+
+def show_margin_guides(cfg, margins=None, hold=False):
+    """Push the calibration picture (current image + red margin lines + rulers).
+
+    With hold=True the frame enters boundary mode: scheduled refreshes leave
+    the picture alone until a forced redraw or BOUNDARY_HOLD_SECONDS pass."""
     margins = panel_margins(cfg) if margins is None else margins
     full, _small = _preview_paths(cfg)
     try:
@@ -695,10 +711,15 @@ def show_margin_guides(cfg, margins=None):
     except Exception as error:  # noqa: BLE001
         print(f"panel push failed: {error}", file=sys.stderr)
         return False
-    # Forget the signature so the next scheduled run redraws the real picture.
+    # Forget the signature so the next scheduled run that is allowed to draw
+    # puts the real picture back.
     state = load_state(cfg["state"])
+    if hold:
+        state["boundary_until"] = time.time() + BOUNDARY_HOLD_SECONDS
+    else:
+        state.pop("boundary_until", None)
     save_state(cfg["state"], None, state.get("last_refresh", 0), state)
-    print("margin guides shown")
+    print("margin guides shown" + (" (boundary mode)" if hold else ""))
     return True
 
 
@@ -819,6 +840,8 @@ def save_state(path, sig, when, state=None):
         "painting_cycle_count": state.get("painting_cycle_count", 0),
         "last_painting_cycle_at": state.get("last_painting_cycle_at", 0),
     }
+    if state.get("boundary_until"):
+        payload["boundary_until"] = state["boundary_until"]
     with open(tmp, "w") as f:
         json.dump(payload, f)
         f.flush()
@@ -937,6 +960,11 @@ def obtain_image(cfg, species=None, bundle=None, *, capture=None):
 def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
     now = time.time()
     state = load_state(cfg["state"])
+    if boundary_mode_active(state, now) and not force and not preview:
+        print("boundary mode; skip")
+        return True
+    if not preview:
+        state.pop("boundary_until", None)  # forced, or the hold ran out
     prev_painting = state.get("vangogh_painting")
     if _active_content_mode(cfg) == "paintings":
         cfg["layout_mode"] = "full"
@@ -1068,6 +1096,9 @@ def main():
     ap.add_argument("--no-signature", action="store_true", help="skip change detection")
     ap.add_argument("--mat-box", action="store_true", help="dev: outline the mat window on the preview")
     ap.add_argument("--wait-lock", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--hold-boundary", action="store_true",
+                    help="with --show-margins: boundary mode, keep the red box on the panel "
+                         "until a --force redraw (or 30 minutes)")
     ap.add_argument("--show-margins", nargs="?", const="", metavar="L,T,R,B",
                     help="push a calibration picture with red margin lines and rulers; "
                          "optional left,top,right,bottom in panel px overrides the saved margins")
@@ -1120,7 +1151,7 @@ def _main_locked(args, cfg):
                 return 2
             margins = panel_margins({"margin_left": left, "margin_top": top,
                                      "margin_right": right, "margin_bottom": bottom})
-        return 0 if show_margin_guides(cfg, margins) else 1
+        return 0 if show_margin_guides(cfg, margins, hold=args.hold_boundary) else 1
     succeeded = run(
         cfg,
         preview=args.preview,
