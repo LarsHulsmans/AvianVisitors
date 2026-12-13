@@ -157,9 +157,10 @@ def changed_box(before, after):
 
 
 def line_rows(graph, img, box, x):
-    """Strip-local rows of the line at column x (down to the quiet level)."""
-    bottom = graph.PEAK_ROOM + graph.LINE_MAX + graph.LINE_WIDTH
-    return [y for y in range(bottom) if img.getpixel((x, box[1] + y)) == graph.INK]
+    """Strip-local rows the line inks at column x."""
+    bottom = graph.PEAK_ROOM + graph.LINE_MAX + graph.LINE_WIDTH + graph.WOBBLE
+    # From just above the line's reach: the peak's count is lettered higher up.
+    return [y for y in range(graph.PEAK_ROOM - 3, bottom) if img.getpixel((x, box[1] + y)) == graph.INK]
 
 
 @pytest.mark.parametrize("payload, want_today", [(today_payload(), True), (rolling_payload(), False),
@@ -172,10 +173,13 @@ def test_line_spans_the_day_from_edge_to_edge_inside_the_strip(graph, payload, w
     left, top, right, bottom = changed_box(before, img)
     assert left >= box[0] and top >= box[1] and right <= box[2] and bottom <= box[3]
     assert (left, right) == (box[0], box[2]), "00:00 at the left edge, 24:00 at the right"
-    band = img.crop((box[0], box[1] + graph.PEAK_ROOM, box[2], box[1] + graph.PEAK_ROOM + graph.LINE_MAX + graph.LINE_WIDTH))
+    reach = graph.PEAK_ROOM + graph.LINE_MAX + graph.LINE_WIDTH + graph.WOBBLE
+    band = img.crop((box[0], box[1] + graph.PEAK_ROOM - 2, box[2], box[1] + reach))
     # Hard black on bare paper: no grey for the panel to turn into coloured specks.
     assert set(band.getdata()) == {graph.INK, PAPER}
-    assert all(line_rows(graph, img, box, x) for x in range(box[0], box[2])), "no gap anywhere along the day"
+    rows = [line_rows(graph, img, box, x) for x in range(box[0], box[2])]
+    assert all(rows), "no gap anywhere along the day"
+    assert all(1 <= len(r) <= 6 and r == list(range(r[0], r[-1] + 1)) for r in rows), "one thin stroke"
 
 
 def test_line_rises_to_the_busiest_hour_which_carries_its_count(graph):
@@ -185,15 +189,15 @@ def test_line_rises_to_the_busiest_hour_which_carries_its_count(graph):
     level = graph.PEAK_ROOM + graph.LINE_MAX
 
     def rise(hour):
-        return level - min(line_rows(graph, img, box, round(box[0] + (hour + 0.5) * slot)))
+        rows = line_rows(graph, img, box, round(box[0] + (hour + 0.5) * slot))
+        return level + graph.LINE_WIDTH / 2 - (rows[0] + rows[-1] + 1) / 2
 
-    assert abs(rise(9) - graph.LINE_MAX) <= 1
-    assert abs(rise(7) - graph.LINE_MAX * 12 / 85) <= 1.5
-    assert 0 < rise(15) <= 3
-    assert rise(3) == 0 and rise(20) == 0, "silent hours, and the hours still to come, lie on the quiet level"
-    assert all(line_rows(graph, img, box, x) == [level, level + 1] for x in range(round(box[0] + 17 * slot), box[2]))
+    assert abs(rise(9) - graph.LINE_MAX) <= 3.5, "the corner at the peak is rounded off a little"
+    assert abs(rise(7) - graph.LINE_MAX * 12 / 85) <= 2.5
+    assert all(abs(rise(hour)) <= graph.WOBBLE for hour in (3, 4, 18, 20, 23)), \
+        "silent hours, and the hours still to come, lie on the quiet level"
     # The count is lettered above the peak and nowhere else above the line's reach.
-    above = img.crop((box[0], box[1], box[2], box[1] + graph.PEAK_ROOM - 2))
+    above = img.crop((box[0], box[1], box[2], box[1] + graph.PEAK_ROOM - 3))
     inked = changed_box(Image.new("RGB", above.size, PAPER), above)
     assert inked is not None and abs((inked[0] + inked[2]) / 2 - (9 + 0.5) * slot) < 14
 
@@ -202,10 +206,28 @@ def test_a_silent_window_is_a_level_line_with_its_clock_times(graph):
     img = Image.new("RGB", (1200, 1600), PAPER)
     box = graph.draw(img, graph.build(today_payload(buckets=[]), want_today=True), MARGINS)
     level = graph.PEAK_ROOM + graph.LINE_MAX
-    above = img.crop((box[0], box[1], box[2], box[1] + level))
+    above = img.crop((box[0], box[1], box[2], box[1] + level - graph.WOBBLE))
     assert changed_box(Image.new("RGB", above.size, PAPER), above) is None
-    below = img.crop((box[0], box[1] + level + graph.LINE_WIDTH, box[2], box[3]))
+    below = img.crop((box[0], box[1] + level + graph.LINE_WIDTH + graph.WOBBLE, box[2], box[3]))
     assert changed_box(Image.new("RGB", below.size, PAPER), below) is not None, "00:00 to 24:00 are lettered"
+
+
+def test_line_looks_drawn_by_hand_but_is_the_same_every_time(graph):
+    def picture(payload):
+        img = Image.new("RGB", (1200, 1600), PAPER)
+        return img, graph.draw(img, graph.build(payload, want_today=True), MARGINS)
+
+    silent, box = picture(today_payload(buckets=[]))
+    tops = {line_rows(graph, silent, box, x)[0] for x in range(box[0], box[2])}
+    assert len(tops) >= 3, "even a level stretch wavers a little, as a ruled-by-hand line does"
+    assert max(tops) - min(tops) <= 2 * graph.WOBBLE
+    thick = {len(line_rows(graph, silent, box, x)) for x in range(box[0], box[2])}
+    assert len(thick) >= 2, "the pen does not press evenly"
+    again, _box = picture(today_payload(buckets=[]))
+    assert again.tobytes() == silent.tobytes(), "the same data gives the same stroke: no flicker between redraws"
+    stroke = graph.hand_stroke([0.0] * 24, 1000)
+    assert stroke[0][0] == 0 and stroke[-1][0] == 999 and len(stroke) == 1999
+    assert all(abs(rise) < graph.WOBBLE and 1 <= width <= 3 for _x, rise, width in stroke)
 
 
 # --- the frame: on or off, room for the birds, when to redraw -----------------

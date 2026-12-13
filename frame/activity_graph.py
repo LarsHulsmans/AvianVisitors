@@ -2,8 +2,8 @@
 
 The station's `activity` API action gives the counts for the same window the
 collage shows ("today" or the last N hours). This module turns that answer
-into one value per hour of the day and draws it: a thin line that runs the
-whole day from 00:00 to 24:00, a few clock times underneath and the busiest
+into one value per hour of the day and draws it: a thin, hand-drawn-looking
+line that runs the whole day from 00:00 to 24:00, a few clock times underneath and the busiest
 hour's count above its peak. It is meant to be read from up close and ignored
 from across the room.
 
@@ -13,8 +13,11 @@ the frame needs no time zone and no clock of its own.
 from __future__ import annotations
 
 import json
+import math
 import os
+import random
 import urllib.request
+import zlib
 from datetime import datetime, timedelta
 from urllib.parse import urlencode
 
@@ -26,9 +29,10 @@ MAX_SLOTS = 24 * 31 + 1   # the API serves at most 31 days of hours
 # Geometry, in panel pixels (the portrait panel is 1200 x 1600).
 LINE_MAX = 32       # how far the busiest hour rises above the quiet level
 LINE_WIDTH = 2
+WOBBLE = 3          # room either side of the line for the hand's unsteadiness
 PEAK_ROOM = 19      # above the line, for the busiest hour's count
 LABEL_ROOM = 23     # below the line, for the clock times
-STRIP_HEIGHT = PEAK_ROOM + LINE_MAX + LINE_WIDTH + LABEL_ROOM
+STRIP_HEIGHT = PEAK_ROOM + LINE_MAX + LINE_WIDTH + WOBBLE + LABEL_ROOM
 STRIP_GAP = 16      # kept clear between the birds and the strip
 EDGE_INSET = 28     # distance from a panel edge that has no margin set
 FONT_PX = 19
@@ -171,6 +175,44 @@ def peak_label(value):
     return str(round(value)) if value >= 9.95 or abs(value - round(value)) < 0.05 else f"{value:.1f}"
 
 
+def hand_stroke(day, width):
+    """The line as a pen would draw it: [(x, rise, pen width)] every half pixel.
+
+    The straight hour-to-hour line gets its corners rounded, a slow waver of
+    about a pixel (so even a level stretch reads as ruled by hand, not by
+    machine) and a pen that presses a little harder here and there. The same
+    data always gives the same stroke: the waver is seeded from the values,
+    so two redraws of one day do not differ.
+    """
+    points = line_points(day, width)
+
+    def straight(x):
+        for (xa, ra), (xb, rb) in zip(points, points[1:]):
+            if x <= xb:
+                return ra if xb == xa else ra + (rb - ra) * (x - xa) / (xb - xa)
+        return points[-1][1]
+
+    steps = [i / 2 for i in range(2 * (width - 1) + 1)]
+    plain = [straight(x) for x in steps]
+    reach = 10  # samples either side: corners are rounded over about 5 px
+    rounded = []
+    for i in range(len(plain)):
+        near = plain[max(0, i - reach):i + reach + 1]
+        rounded.append(sum(near) / len(near))
+
+    rng = random.Random(zlib.crc32(repr([round(v, 3) for v in day]).encode()))
+    waves = [(amp, length * rng.uniform(0.85, 1.15), rng.uniform(0, 2 * math.pi))
+             for amp, length in ((0.55, 173), (0.45, 71), (0.3, 31))]
+    press = [(0.16, 113 * rng.uniform(0.85, 1.15), rng.uniform(0, 2 * math.pi)),
+             (0.10, 41 * rng.uniform(0.85, 1.15), rng.uniform(0, 2 * math.pi))]
+
+    def wave(parts, x):
+        return sum(amp * math.sin(2 * math.pi * x / length + phase) for amp, length, phase in parts)
+
+    return [(x, rise + wave(waves, x), LINE_WIDTH * (1 + wave(press, x)))
+            for x, rise in zip(steps, rounded)]
+
+
 def draw(img, activity, margins):
     """Draw the strip onto img (RGB, panel sized) and return its box."""
     x0, y0, x1, y1 = strip_box(img.size, margins)
@@ -180,14 +222,17 @@ def draw(img, activity, margins):
         return None
     font = _font(FONT_PX)
     level = PEAK_ROOM + LINE_MAX            # strip-local y of the quiet level
-    # Drawn four times too large and cut back to hard black: an even thin line
-    # on any slope, with no grey edge for the panel to speckle.
+    below = level + LINE_WIDTH + WOBBLE     # where the clock times begin
+    # Drawn four times too large as a run of pen dabs, then cut back to hard
+    # black: an even stroke on any slope, with no grey edge for the panel to
+    # speckle.
     scale = 4
-    big = Image.new("L", (width * scale, (level + LINE_WIDTH) * scale), 0)
-    points = [(x * scale + scale / 2, (level - rise) * scale + LINE_WIDTH * scale / 2)
-              for x, rise in line_points(day, width)]
-    ImageDraw.Draw(big).line(points, fill=255, width=LINE_WIDTH * scale, joint="curve")
-    mask = big.resize((width, level + LINE_WIDTH), Image.LANCZOS).point(lambda v: 255 if v >= 128 else 0)
+    big = Image.new("L", (width * scale, below * scale), 0)
+    pen = ImageDraw.Draw(big)
+    for x, rise, thick in hand_stroke(day, width):
+        cx, cy, r = (x + 0.5) * scale, (level - rise + LINE_WIDTH / 2) * scale, thick * scale / 2
+        pen.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    mask = big.resize((width, below), Image.LANCZOS).point(lambda v: 255 if v >= 128 else 0)
     img.paste(INK, (x0, y0), mask)
 
     canvas = ImageDraw.Draw(img)
@@ -201,9 +246,9 @@ def draw(img, activity, margins):
     slot = width / 24
     for hour in TICK_HOURS:
         x = min(x0 + round(hour * slot), x1 - 1)
-        canvas.line((x, y0 + level + LINE_WIDTH, x, y0 + level + LINE_WIDTH + 3), fill=INK, width=1)
-        text(f"{hour:02d}:00", x0 + hour * slot, y0 + level + LINE_WIDTH + 6)
+        canvas.line((x, y0 + below, x, y0 + below + 3), fill=INK, width=1)
+        text(f"{hour:02d}:00", x0 + hour * slot, y0 + below + 6)
     peak = max(day)
     if peak > 0:
-        text(peak_label(peak), x0 + (day.index(peak) + 0.5) * slot, y0 + PEAK_ROOM - 3, above=True)
+        text(peak_label(peak), x0 + (day.index(peak) + 0.5) * slot, y0 + PEAK_ROOM - 4, above=True)
     return x0, y0, x1, y1
