@@ -36,6 +36,7 @@ shoot_subtitle = "Heard Today"
 # shoot_subtitle_today = "Heard Today"
 # Set shoot_title = "" to hide the frame title without hiding bird names.
 bird_names = false       # run `birdframe-names on` to show them
+# activity_graph = true   # full layout: a thin line along the bottom, calls per hour from 00:00 to 24:00
 # shoot_headline_px = 42
 # shoot_eyebrow_px = 18
 # shoot_collage_vh = 52

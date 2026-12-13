@@ -84,6 +84,9 @@ DEFAULTS = {
     # Nothing is drawn outside these margins, e.g. where an inner frame covers the screen.
     "margin_left": 0, "margin_right": 0, "margin_top": 0, "margin_bottom": 0,
     "bird_names": False,
+    # A small line graph along the bottom: detections per hour of the day over
+    # the window the frame shows. Full layout, station (not BirdWeather) source.
+    "activity_graph": False,
     "mat": 0.0,             # extra global shrink of the content inside the A5 opening
     "opening": 0.7071,      # opening height as a panel fraction; 0.7071 preserves A5
     "rotate": 90,           # 90 or 270 if the frame hangs the other way up
@@ -765,6 +768,66 @@ def show_margin_guides(cfg, margins=None, hold=False):
     return True
 
 
+def activity_wanted(cfg):
+    """The activity graph is for the bird collage in the full layout, fed by
+    the station's own API."""
+    return (bool(cfg.get("activity_graph"))
+            and _active_content_mode(cfg) == "birds"
+            and _active_layout_mode(cfg) == "full"
+            and cfg.get("species_source") != "birdweather"
+            and bool(cfg.get("base_url")))
+
+
+def load_activity(cfg):
+    """Detections per hour for the window the frame shows, or None when the
+    graph is off or the station cannot say (it then simply is not drawn, and
+    the birds keep the whole box)."""
+    if not activity_wanted(cfg):
+        return None
+    try:
+        import activity_graph
+        return activity_graph.fetch(
+            cfg["base_url"], cfg["hours"], min(30, cfg["timeout"]), _auth(cfg),
+            window_mode=_normalize_window_mode(cfg.get("_window_mode", cfg.get("window_mode", "24h"))))
+    except Exception as error:  # noqa: BLE001 - a missing graph must never cost the picture
+        print(f"activity graph skipped: {error}", file=sys.stderr)
+        return None
+
+
+def _activity_signature(sig, activity):
+    """Fold the graph into the change signature: the finished hours, by the
+    same call-count brackets the birds use. The frame then redraws at most
+    once an hour for the graph, and only after an hour that had birds."""
+    if activity is None or sig is None:
+        return sig
+    import activity_graph
+    hours = [[hour, _bucket(n)] for hour, n in activity_graph.finished_hours(activity)]
+    return hashlib.sha256((sig + ":activity:" + json.dumps(hours)).encode()).hexdigest()[:16]
+
+
+def bird_margins(cfg):
+    """The margins the birds keep: the screen margins, with the bottom one
+    raised above the activity graph while that is drawn."""
+    margins = panel_margins(cfg)
+    if cfg.get("_activity") is None:
+        return margins
+    import activity_graph
+    left, top, right, bottom = activity_graph.bird_margins((PANEL_W, PANEL_H), margins)
+    if not any(margins):
+        # No margins: the collage sits centred on the panel, under a title
+        # that overlays it. Keeping only the bottom free would slide it up
+        # into the title, so keep as much free at the top and it stays put.
+        top = bottom
+    return left, top, right, bottom
+
+
+def draw_activity(cfg, img):
+    if cfg.get("_activity") is None or img.size != (PANEL_W, PANEL_H):
+        return
+    import activity_graph
+    activity_graph.draw(img, cfg["_activity"], panel_margins(cfg))
+
+
 def _layout_image(cfg, img, species, capture=None):
     if _active_content_mode(cfg) == "paintings":
         return img
@@ -774,9 +837,9 @@ def _layout_image(cfg, img, species, capture=None):
         if art_box:
             # A collage this frame captured: the margins are for the birds, and
             # the capture says where they are. The title is left alone.
-            return fit_art_in_safe_area(img, panel_margins(cfg), art_box, capture.get("art_size"))
+            return fit_art_in_safe_area(img, bird_margins(cfg), art_box, capture.get("art_size"))
         # A ready-made picture has no separate parts to tell apart.
-        return fit_safe_area(img, panel_margins(cfg))
+        return fit_safe_area(img, bird_margins(cfg))
     return mat_and_center(img, cfg["mat"], cfg["opening"])
 
 
@@ -808,9 +871,13 @@ def _shoot_kwargs(cfg):
         look["pad_bottom_px"] = 0
         look["full_y_shift_px"] = cfg.get("shoot_full_y_shift_px", 0)
         look["full_text_y_px"] = cfg.get("shoot_full_text_y_px", 0)
-        left, top, right, bottom = panel_margins(cfg)
+        left, top, right, bottom = bird_margins(cfg)
         css = 600 / PANEL_W  # the capture viewport is 600 CSS px wide
-        look["safe_px"] = tuple(round(v * css) for v in (top, right, bottom, left))
+        # Round the bottom up: half a pixel short would let a bird touch the graph.
+        look["safe_px"] = (round(top * css), round(right * css), math.ceil(bottom * css), round(left * css))
+        # The birds grow to fill the box only when the user set margins; the
+        # room kept for the activity graph alone does not ask for that.
+        look["safe_fill"] = any(panel_margins(cfg))
     return look
 
 
@@ -960,7 +1027,7 @@ def obtain_image(cfg, species=None, bundle=None, *, capture=None):
                           full_text_y_px=look.get("full_text_y_px", 0),
                           pad_top_px=look["pad_top_px"], pad_side_px=look["pad_side_px"],
                           pad_bottom_px=look["pad_bottom_px"],
-                          safe_px=look.get("safe_px"),
+                          safe_px=look.get("safe_px"), safe_fill=look.get("safe_fill"),
                           timeout_ms=cfg["timeout"] * 1000, bird_names=cfg["bird_names"],
                           capture=capture, **bundle_options)
         return Image.open(out).convert("RGB")
@@ -982,7 +1049,7 @@ def obtain_image(cfg, species=None, bundle=None, *, capture=None):
               full_text_y_px=look.get("full_text_y_px", 0),
               pad_top_px=look["pad_top_px"], pad_side_px=look["pad_side_px"],
               pad_bottom_px=look["pad_bottom_px"],
-              safe_px=look.get("safe_px"),
+              safe_px=look.get("safe_px"), safe_fill=look.get("safe_fill"),
               small_floor=cfg["shoot_small_floor"], count_exp=cfg["shoot_count_exp"], timeout_ms=cfg["timeout"] * 1000,
               window_hours=cfg["hours"] if mode == "24h" else None,
               window_today=(mode == "today"),
@@ -1035,6 +1102,7 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
     state["window_mode"] = cfg["_window_mode"]
     sig = None
     species = None
+    cfg["_activity"] = None
     try:
         from bundle_runtime import active_bundle
         bundle = active_bundle(cfg.get("bundle_root"))
@@ -1056,6 +1124,8 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
                 ).hexdigest()[:16]
         except Exception as e:
             print(f"signature fetch failed: {e}", file=sys.stderr)  # treat as no change
+    cfg["_activity"] = load_activity(cfg)
+    sig = _activity_signature(sig, cfg["_activity"])
     heal_due = now - state.get("last_refresh", 0) >= cfg["heal_hours"] * 3600
     changed_painting = _active_content_mode(cfg) == "paintings" and state.get("vangogh_painting") != prev_painting
     changed = changed_painting or (not use_signature) or (sig is not None and sig != state.get("signature"))
@@ -1078,11 +1148,13 @@ def run(cfg, preview=None, force=False, use_signature=True, mat_box=False):
                 sig = hashlib.sha256(
                     (sig + ":" + bundle.reference.get("selection_revision", bundle.reference["revision"])).encode()
                 ).hexdigest()[:16]
+            sig = _activity_signature(sig, cfg["_activity"])
     except Exception as e:
         print(f"could not get image: {e}", file=sys.stderr)  # keep last panel image
         save_state(cfg["state"], state.get("signature"), state.get("last_refresh", 0), state)
         return False
     img = _layout_image(cfg, img, species, capture)
+    draw_activity(cfg, img)
     _draw_status_label(img, _status_label(cfg))
     if preview:
         out = quantize_spectra6(img)

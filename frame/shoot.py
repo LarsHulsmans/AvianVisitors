@@ -279,7 +279,7 @@ def _composition_images(layout, responses, dsf):
 def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad_bottom,
                collage_vh, title_gap_px, group_y, collage_lock_center,
                title_detached, title_offset_y_px, full_y_shift_px=0, full_collage_vh=140,
-               full_text_y_px=0, safe_px=None):
+               full_text_y_px=0, safe_px=None, fill=None):
     justify = group_y if group_y in ("flex-start", "center", "flex-end") else "center"
     # Full layout only: (top, right, bottom, left) CSS px kept clear at the
     # panel edges, so the collage is packed inside the visible part of the frame.
@@ -292,8 +292,11 @@ def _frame_layout_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad
     # collage exactly that box's shape (at the 1.4 enlargement the lettering is
     # tuned for), so the page fills the box and not a wider area that is then
     # shrunk to fit. FIT_COLLAGE places and scales the result onto the box.
+    # fill says whether the birds should grow to that box. None: whenever a
+    # margin is set. False keeps the page's own sizing inside the box, for a
+    # box that only exists to keep a strip of the panel free.
     fill_css = ""
-    if safe_top or safe_right or safe_bottom or safe_left:
+    if (safe_top or safe_right or safe_bottom or safe_left) if fill is None else fill:
         fill_css = (
             f".gcollage {{ flex: 0 0 auto !important; max-height: none !important;"
             f" width: calc((100vw - {safe_left + safe_right}px) / 1.4) !important;"
@@ -649,7 +652,7 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
           group_y="center",
           collage_lock_center=False, title_detached=False, title_offset_y_px=0,
           full_y_shift_px=0, full_collage_vh=140, full_text_y_px=0,
-          pad_top_px=None, pad_side_px=None, pad_bottom_px=None, safe_px=None,
+          pad_top_px=None, pad_side_px=None, pad_bottom_px=None, safe_px=None, safe_fill=None,
           count_exp=0.4, cluster_pad=1, label_min_px=11, small_floor=0.04, window_hours=None,
           window_today=False,
           timeout_ms=45000, user=None, password=None, species=None, cutout_base=None,
@@ -690,8 +693,11 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                     small_floor, window_hours, auth, species, observed, window_today=window_today))
                 # Screen margins on the full layout: the birds get the whole
                 # margin box, packed to its shape and as large as they fit.
+                # safe_fill False: the box only keeps part of the panel free
+                # (the activity graph without margins); the birds stay inside
+                # it at the page's own size.
                 safe = [max(0, int(v)) for v in (safe_px or (0, 0, 0, 0))]
-                fill = any(safe)
+                fill = any(safe) and (safe_fill is None or bool(safe_fill))
                 if fill:
                     box_w, box_h = vw - safe[1] - safe[3], vh - safe[0] - safe[2]
                     if box_w > 8 and box_h > 8:
@@ -737,7 +743,7 @@ def shoot(url, out, *, title=None, subtitle=None, vw=600, vh=800, dsf=2,
                 css = HIDE_CSS + _frame_css(headline_px, eyebrow_px, lowercase, pad_top, pad_side, pad_bottom,
                                             collage_vh, title_gap_px, group_y, collage_lock_center,
                                             title_detached, title_offset_y_px, full_y_shift_px,
-                                            full_collage_vh, full_text_y_px, safe_px)
+                                            full_collage_vh, full_text_y_px, safe_px, fill)
                 page.add_init_script(
                     "window.__avianFrameCapture=true;"
                     + (FILL_SIZE_JS % json.dumps(safe) if fill else "") +

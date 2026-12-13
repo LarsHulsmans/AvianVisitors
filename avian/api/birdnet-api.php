@@ -9,6 +9,8 @@
 //                 &today=1: species heard since local midnight
 //   rhythm      - &hours=N: minute-by-minute rhythm for the selected window
 //   hourly      - species-by-hour ledger for one calendar day
+//   activity    - &hours=N or &today=1: detections per clock hour in the
+//                 same window `recent` uses (the frame's activity graph)
 //   species     - &sci=<sci_name>: per-species detail page
 //   timeseries  - &days=N: daily detection counts per species
 //   firstseen   - every species' earliest detection
@@ -127,6 +129,26 @@ function recentWindow(
         'midnight_clamped' => $clamped,
         'window_start' => $start,
     ];
+}
+
+// Detections per clock hour inside a recentWindow() window, oldest first.
+// Hours without detections are absent; the caller fills the gaps. An hour is
+// keyed by the station's local "YYYY-MM-DD HH", the clock the rows were
+// written against, so a reader needs no time zone of its own.
+function activityByHour(SQLite3 $db, array $window, int $limit = 800): array {
+    $statement = $db->prepare(
+        "SELECT Date||' '||substr(Time,1,2) AS hour, COUNT(*) AS n, "
+        . "COUNT(DISTINCT Sci_Name) AS species FROM detections "
+        . "WHERE ".$window['where']." GROUP BY hour ORDER BY hour DESC LIMIT ".max(1, $limit)
+    );
+    if (!$statement) throw new RuntimeException('could not prepare activity query');
+    foreach ($window['bind'] as $key => $value) $statement->bindValue($key, $value, SQLITE3_TEXT);
+    $result = $statement->execute();
+    $out = [];
+    while ($result && ($row = $result->fetchArray(SQLITE3_ASSOC))) {
+        $out[] = ['hour' => (string)$row['hour'], 'n' => (int)$row['n'], 'species' => (int)$row['species']];
+    }
+    return array_reverse($out);
 }
 
 if (defined('AVIAN_BIRDNET_API_LIBRARY_ONLY')) return;
@@ -634,6 +656,33 @@ switch ($action) {
                 : 23,
             'species' => $species,
             'as_of'   => date('c'),
+        ]);
+        break;
+    }
+
+    case 'activity': {
+        // Detections per clock hour for the window the collage shows: the
+        // same hours / today=1 rules as `recent`, so the frame's graph and
+        // its birds always cover the same stretch of time. Capped at 31 days
+        // of hours; this feeds one small graph, not an archive.
+        $hours = max(1, min(744, (int)($_GET['hours'] ?? 24)));
+        $today = (int)($_GET['today'] ?? 0) === 1;
+        $ctx = dateContext($db, $educatorScope);
+        $window = recentWindow(
+            $db,
+            $hours,
+            $ctx,
+            $RESET_AT_MIDNIGHT,
+            $educatorScope !== null,
+            $today
+        );
+        birdnetRespond($db, $educatorScope, [
+            'hours' => $hours, 'today' => $today, 'date' => $ctx['date'],
+            'anchor' => $ctx['anchor'],
+            'window_start' => $window['window_start'],
+            'midnight_clamped' => $window['midnight_clamped'],
+            'buckets' => activityByHour($db, $window),
+            'as_of' => date('c'),
         ]);
         break;
     }

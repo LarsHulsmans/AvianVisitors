@@ -119,6 +119,19 @@ def test_margins_shape_the_collage_like_the_margin_box(shoot):
     assert rule in bare
 
 
+def test_a_box_that_only_keeps_room_free_does_not_reshape_the_collage(shoot):
+    # The activity graph without margins: the bottom (and as much at the top)
+    # stays free, but the birds keep the page's own sizing.
+    kept = shoot._frame_layout_css(42, 18, False, 120, 0, 0, 52, 14, "center", False, False, 0,
+                                   full_y_shift_px=40, full_collage_vh=140, full_text_y_px=-60,
+                                   safe_px=(51, 0, 51, 0), fill=False)
+    assert "padding: 51px 0px 51px 0px !important" in kept
+    assert "100vw" not in kept
+    filled = shoot._frame_layout_css(42, 18, False, 120, 0, 0, 52, 14, "center", False, False, 0,
+                                     safe_px=(51, 0, 51, 0), fill=True)
+    assert "100vw" in filled
+
+
 def test_fill_rewrites_the_page_script_the_frame_is_shipped_with(shoot):
     js = (ROOT / "avian/frontend/apt.js").read_text()
     grown = shoot._fill_collage(js)

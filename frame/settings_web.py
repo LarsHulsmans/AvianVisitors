@@ -81,6 +81,7 @@ MANAGED_KEYS = [
     "margin_right",
     "margin_bottom",
     "bird_names",
+    "activity_graph",
     "mat",
     "rotate",
     "saturation",
@@ -99,7 +100,7 @@ SECTION_ORDER = [
     ("Source", ["base_url", "species_source", "zip", "bw_days", "bw_country", "hours", "window_mode", "image", "image_url", "content_mode", "vangogh_painting", "painting_scale", "shoot"]),
     ("Mode", ["status_text_24h", "status_text_today", "quiet_start", "quiet_end", "heal_hours"]),
     ("Screen margins", ["margin_left", "margin_right", "margin_top", "margin_bottom"]),
-    ("Title and collage", ["bird_names", "shoot_title", "shoot_subtitle", "shoot_subtitle_24h", "shoot_subtitle_today", "shoot_headline_px", "shoot_eyebrow_px", "shoot_lowercase", "shoot_collage_vh", "shoot_title_gap_px", "shoot_group_y", "shoot_collage_lock_center", "shoot_title_detached", "shoot_title_offset_y_px"]),
+    ("Title and collage", ["bird_names", "activity_graph", "shoot_title", "shoot_subtitle", "shoot_subtitle_24h", "shoot_subtitle_today", "shoot_headline_px", "shoot_eyebrow_px", "shoot_lowercase", "shoot_collage_vh", "shoot_title_gap_px", "shoot_group_y", "shoot_collage_lock_center", "shoot_title_detached", "shoot_title_offset_y_px"]),
     ("Fullscreen tweaks", ["shoot_full_y_shift_px", "shoot_full_collage_vh", "shoot_full_text_y_px", "shoot_pad_top_px", "shoot_pad_side_px", "shoot_pad_bottom_px", "mat"]),
     ("Hardware", ["rotate", "saturation", "panel", "timeout", "basic_user", "basic_pass", "state", "cache"]),
 ]
@@ -150,6 +151,7 @@ FIELD_DEFS: dict[str, dict[str, Any]] = {
     "margin_top": {"label": "Top margin (px)", "kind": "range", "min": 0, "max": 400, "step": 2},
     "margin_bottom": {"label": "Bottom margin (px)", "kind": "range", "min": 0, "max": 400, "step": 2},
     "bird_names": {"label": "Show bird names", "kind": "checkbox", "help": "Handwritten name next to each bird."},
+    "activity_graph": {"label": "Show activity graph", "kind": "checkbox", "help": "A thin line along the bottom, from 00:00 to 24:00: bird calls per hour over the period the frame shows. The birds stay above it."},
     "mat": {"label": "Global mat shrink", "kind": "range", "min": 0, "max": 0.12, "step": 0.005},
     "rotate": {"label": "Panel rotation", "kind": "select", "cast": int, "options": [("90", "90°"), ("270", "270°")]},
     "saturation": {"label": "Panel saturation", "kind": "range", "min": 0, "max": 1, "step": 0.01},
@@ -235,6 +237,7 @@ def _default_config() -> dict[str, Any]:
         "margin_right": 0,
         "margin_bottom": 0,
         "bird_names": False,
+        "activity_graph": False,
         "mat": 0.0,
         "rotate": 90,
         "saturation": 0.6,
@@ -350,6 +353,7 @@ def _parse_basic_form(form: dict[str, list[str]], config: dict[str, Any]) -> dic
             out[key] = _coerce_value(key, form.get(key, [""])[0])
     out["painting_cycle"] = "painting_cycle" in form
     out["bird_names"] = "bird_names" in form
+    out["activity_graph"] = "activity_graph" in form
     out["layout_mode"] = "full"
     return out
 
@@ -745,6 +749,7 @@ def render_basic_page(config: dict[str, Any], paintings: list[dict[str, Any]], m
     cycle_seconds = int(config.get("painting_cycle_seconds", 300) or 300)
     cycle_checked = " checked" if bool(config.get("painting_cycle")) else ""
     names_checked = " checked" if bool(config.get("bird_names")) else ""
+    graph_checked = " checked" if bool(config.get("activity_graph")) else ""
     selected_item = next((p for p in paintings if p["key"] == selected), paintings[0] if paintings else None)
     preview_src = selected_item["preview"] if selected_item else ""
     selected_scale = float(selected_item.get("scale", config.get("painting_scale", 1.0)) if selected_item else config.get("painting_scale", 1.0))
@@ -765,6 +770,7 @@ def render_basic_page(config: dict[str, Any], paintings: list[dict[str, Any]], m
           <div class="field"><label for="content_mode">Display</label><select id="content_mode" name="content_mode">{opt("birds", "Birds", content_mode)}{opt("paintings", "Paintings", content_mode)}</select></div>
           <div class="field birds-only"><label for="window_mode">Birds heard</label><select id="window_mode" name="window_mode">{opt("today", "Today", window_mode)}{opt("24h", "Last 24 hours", window_mode)}</select></div>
           <div class="field birds-only"><label class="checkbox"><input type="checkbox" name="bird_names" value="1"{names_checked}><span>Show bird names</span></label></div>
+          <div class="field birds-only"><label class="checkbox"><input type="checkbox" name="activity_graph" value="1"{graph_checked}><span>Show activity graph</span></label><p class="hint small">A thin line along the bottom, from 00:00 to 24:00: bird calls per hour over the period above.</p></div>
           <div class="field paintings-only"><label class="checkbox"><input type="checkbox" name="painting_cycle" value="1"{cycle_checked}><span>Cycle all saved images</span></label></div>
           <div class="field paintings-only"><label for="painting_cycle_seconds">Cycle every (seconds)</label><input id="painting_cycle_seconds" type="number" name="painting_cycle_seconds" min="10" max="86400" step="1" value="{cycle_seconds}" inputmode="numeric"></div>
         </div>

@@ -808,6 +808,20 @@ def test_capture_without_margins_keeps_the_collage_as_the_page_sized_it(shooter,
     assert area(filled["art_box"]) > 0.8 * box_area
 
 
+def test_room_kept_free_without_margins_bounds_the_birds_but_does_not_enlarge_them(shooter, station, tmp_path):
+    """The activity graph on a frame without margins: its strip stays clear."""
+    url, _started, state, _bird = station
+    state.update(release_after=0, many=True)
+    plain, kept = {}, {}
+    shooter.shoot(url, str(tmp_path / "plain.png"), timeout_ms=30000, capture=plain, **FULL_LAYOUT)
+    shooter.shoot(url, str(tmp_path / "kept.png"), timeout_ms=30000, capture=kept,
+                  safe_px=(51, 0, 51, 0), safe_fill=False, **FULL_LAYOUT)
+    art = kept["art_box"]
+    assert art[1] >= 102 - 1 and art[3] <= 1600 - 102 + 1
+    area = lambda b: (b[2] - b[0]) * (b[3] - b[1])
+    assert area(art) <= area(plain["art_box"]) * 1.02, "kept clear, not blown up to fill the panel"
+
+
 def test_empty_nest_is_still_captured_with_margins(shooter, station, tmp_path):
     url, _started, state, _bird = station
     state.update(release_after=0, empty=True)
