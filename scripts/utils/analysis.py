@@ -48,7 +48,12 @@ def readAudioData(path, overlap, sample_rate, chunk_duration):
     log.info('READING AUDIO DATA...')
 
     # Open file with librosa (uses ffmpeg or libav)
-    sig, rate = librosa.load(path, sr=sample_rate, mono=True, res_type='kaiser_fast')
+    try:
+        sig, rate = librosa.load(path, sr=sample_rate, mono=True, res_type='kaiser_fast')
+    except ModuleNotFoundError:
+        # kaiser_fast needs resampy, which is not installed everywhere. It only matters when the
+        # recording has another sample rate than the model, as with BirdNET+ V3.0 (32 kHz).
+        sig, rate = librosa.load(path, sr=sample_rate, mono=True, res_type='soxr_hq')
 
     # Split audio into chunks
     chunks = splitSignal(sig, rate, overlap, seconds=chunk_duration)
