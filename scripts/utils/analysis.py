@@ -58,9 +58,10 @@ def readAudioData(path, overlap, sample_rate, chunk_duration):
     return chunks
 
 
-def analyzeAudioData(chunks, overlap, lat, lon, week):
+def analyzeAudioData(chunks, overlap, lat, lon, week, model=None):
     detections = []
-    model = load_global_model()
+    if model is None:
+        model = load_global_model()
 
     start = time.time()
     log.info('ANALYZING AUDIO...')

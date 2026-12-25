@@ -169,6 +169,11 @@ if (!empty($educatorProfile['valid']) && !empty($educatorProfile['enabled'])) {
         'full' => true,
     ];
 }
+// Shown once a second model has been compared with the station's own (scripts/utils/shadow.py).
+$modelTestRoot = educator_configured_extracted_root($_SERVER);
+if ($modelTestRoot !== null && is_file(dirname($modelTestRoot) . '/Shadow/compare.db')) {
+    $items[] = ['label' => 'model test', 'href' => '/avian/api/birdnet-api.php?action=model-compare', 'native' => false];
+}
 echo json_encode([
     'items' => $items,
     'chroma' => $chroma,

@@ -72,3 +72,34 @@ sudo systemctl restart birdnet_analysis
 Detections made with either model stay in the database. The `detections` table
 does not record which model made a row, so note the times of the switch if you
 want to compare the two periods.
+
+## Running both models side by side
+
+Instead of switching, the station can keep BirdNET 2.4 in charge and let V3.0
+listen along. Nothing the station reports, shows or uploads changes; the
+second model's results go to a separate database.
+
+```bash
+~/BirdNET-Pi/scripts/install_birdnet_v3.sh
+echo 'SHADOW_MODEL=BirdNET_GLOBAL_12K_V3.0_Model_FP16' | sudo tee -a /etc/birdnet/birdnet.conf
+sudo systemctl restart birdnet_analysis
+```
+
+Each recording is then scored by both models, and every species either one
+scores at 0.25 or higher is stored in `~/BirdSongs/Shadow/compare.db`. A clip
+is kept in `~/BirdSongs/Shadow/clips` for each window where a model scores 0.5
+or higher and the station saved no clip of its own, up to 2 GB.
+
+The comparison is at **menu → model test** (station admins only), or directly
+at `/avian/api/birdnet-api.php?action=model-compare`. It shows, for cutoffs you
+choose per model, how often both report a species and how often only one does,
+per species and per day, with the clips of the disagreements to listen to.
+Marking those clips right or wrong is what turns the comparison into a verdict:
+neither model can grade itself. The marks are kept in the browser you use.
+
+To stop, remove the `SHADOW_MODEL` line and restart `birdnet_analysis`. The
+database and clips stay until you delete `~/BirdSongs/Shadow`.
+
+A failure in the second model is logged and never stops the normal analysis.
+On a Pi 4 the comparison adds about 6.5 seconds of work per 15-second
+recording.

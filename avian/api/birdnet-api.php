@@ -15,6 +15,7 @@
 //   timeseries  - &days=N: daily detection counts per species
 //   firstseen   - every species' earliest detection
 //   calendar    - detection totals by calendar date
+//   model-compare - the model test page (model-compare.php)
 //
 // Default LAN deploy ships without auth. If you've exposed the Pi via
 // Cloudflare or a tunnel, add a Caddy `basic_auth` matcher around the
@@ -160,6 +161,11 @@ $educatorSavedRequest = educator_saved_scope_requested($_GET);
 $educatorPublicCapability = $educatorSavedRequest;
 $educatorIncludePrivateScope = $educatorDirectRequest && !$educatorSavedRequest;
 $action = $_GET['action'] ?? 'stats';
+// The model test page is a different kind of answer (HTML, admins only), kept in its own file.
+if ($action === 'model-compare') {
+    require __DIR__ . '/model-compare.php';
+    exit;
+}
 $educatorScopeProbe = is_string($action) && $action === 'scope-probe';
 
 $db = null;
