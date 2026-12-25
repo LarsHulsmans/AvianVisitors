@@ -1,0 +1,74 @@
+# Trying BirdNET+ V3.0 on the station
+
+The station runs BirdNET 2.4 by default. This branch adds BirdNET+ V3.0 (the
+November 2026 release, about twice the average precision of 2.4 on the WABAD
+soundscapes) as a model you can switch to and back from.
+
+**Untested on a Pi.** It runs and passes its tests on a Mac. Whether the
+TFLite runtime on the station can load the model, and whether a Pi keeps up
+with it, has to be checked on the station itself (step 4).
+
+## What changes and what does not
+
+V3.0 has 11,725 classes, many under newer scientific names (the Jackdaw is
+*Coloeus monedula*, the Wren *Nannus troglodytes*). To keep the language files,
+the species range filter, the illustrations and the existing history working,
+the model reports under the BirdNET 2.4 names:
+
+- Every V3.0 class is paired with the 2.4 label of the same species
+  (`model/BirdNET_GLOBAL_12K_V3.0_Model_FP16_Classes.txt`, built by
+  `scripts/build_birdnet_v3_classes.py`). 6,478 of the 6,522 labels have a pair.
+- Classes without a pair are dropped: insects, mammals, frogs, and bird species
+  that are new in V3.0. The station reports the same set of species as before.
+- 44 labels of BirdNET 2.4 can no longer be detected, mostly species that have
+  since been merged into another. In Europe these are the Lesser and Arctic
+  Redpoll.
+- The species range model, the include, exclude and whitelist lists, and the
+  privacy filter work as before.
+
+Scores are not comparable between the two models. The confidence cutoff that
+suited BirdNET 2.4 is a starting point, not a calibrated value, for V3.0.
+
+## Switching
+
+On the station, with this branch checked out in `~/BirdNET-Pi`:
+
+1. Check that automatic updates are off, or the weekly update may move the
+   station back to its usual branch:
+
+   ```bash
+   grep AUTOMATIC_UPDATE /etc/birdnet/birdnet.conf
+   ```
+
+2. Download the model (172 MB, checked against its checksum):
+
+   ```bash
+   ~/BirdNET-Pi/scripts/install_birdnet_v3.sh
+   ```
+
+3. Select it and restart the analysis:
+
+   ```bash
+   sudo sed -i 's/^MODEL=.*/MODEL=BirdNET_GLOBAL_12K_V3.0_Model_FP16/' /etc/birdnet/birdnet.conf
+   sudo systemctl restart birdnet_analysis
+   ```
+
+4. Watch the log for a few minutes:
+
+   ```bash
+   journalctl -fu birdnet_analysis
+   ```
+
+   The model must load without an error, and each 15-second recording must be
+   analysed in well under 15 seconds, or the station falls behind.
+
+## Switching back
+
+```bash
+sudo sed -i 's/^MODEL=.*/MODEL=BirdNET_GLOBAL_6K_V2.4_Model_FP16/' /etc/birdnet/birdnet.conf
+sudo systemctl restart birdnet_analysis
+```
+
+Detections made with either model stay in the database. The `detections` table
+does not record which model made a row, so note the times of the switch if you
+want to compare the two periods.

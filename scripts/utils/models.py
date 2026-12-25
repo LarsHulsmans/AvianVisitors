@@ -32,6 +32,8 @@ def get_model(model=None):
         return Perch()
     elif model == 'BirdNET-Go_classifier_20250916':
         return BirdNETGo20250916(conf.getfloat('SENSITIVITY'))
+    elif model == 'BirdNET_GLOBAL_12K_V3.0_Model_FP16':
+        return BirdNetV3(conf.getfloat('SENSITIVITY'))
 
 
 def get_meta_model(model=None, version=None):
@@ -41,7 +43,8 @@ def get_meta_model(model=None, version=None):
     if version is None:
         version = conf.getint('DATA_MODEL_VERSION')
 
-    if model not in ['BirdNET_GLOBAL_6K_V2.4_Model_FP16', 'BirdNET-Go_classifier_20250916']:
+    if model not in ['BirdNET_GLOBAL_6K_V2.4_Model_FP16', 'BirdNET-Go_classifier_20250916',
+                     'BirdNET_GLOBAL_12K_V3.0_Model_FP16']:
         return None
 
     if version == 1:
@@ -185,6 +188,56 @@ class Perch(Basemodel):
 
 class BirdNETGo20250916(BirdNetV2_4):
     model_name = 'BirdNET-Go_classifier_20250916'
+
+
+class BirdNetV3(BirdNetV2_4):
+    """BirdNET+ V3.0, reporting under the labels of BirdNET 2.4.
+
+    The model has 11,725 classes with partly different names. Its labels file
+    is the BirdNET 2.4 list, so the species range model, the language files and
+    the station's history keep working; the Classes file pairs every model
+    output with one of those labels (build_birdnet_v3_classes.py). Outputs
+    without a pair, such as insects and species new in V3.0, are dropped.
+    """
+    sample_rate = 32000
+    model_name = 'BirdNET_GLOBAL_12K_V3.0_Model_FP16'
+
+    def __init__(self, sens):
+        model_path = os.path.join(MODEL_PATH, f'{self.model_name}.tflite')
+        self.interpreter = tflite.Interpreter(model_path)
+        # The model takes audio of any length; fix it to one chunk.
+        self._input_layer_idx = self.interpreter.get_input_details()[0]['index']
+        self.interpreter.resize_tensor_input(self._input_layer_idx, [1, self.chunk_duration * self.sample_rate])
+        self.interpreter.allocate_tensors()
+
+        self.labels = get_model_labels(self.model_name)
+        with open(os.path.join(MODEL_PATH, f'{self.model_name}_Classes.txt')) as f:
+            classes = [line.strip() for line in f]
+        # The other output is the embedding.
+        self._output_layer_idx = next(detail['index'] for detail in self.interpreter.get_output_details()
+                                      if detail['shape'][-1] == len(classes))
+        position = {label: i for i, label in enumerate(self.labels)}
+        pairs = [(i, position[name]) for i, name in enumerate(classes) if name]
+        self._from = np.array([pair[0] for pair in pairs])
+        self._to = np.array([pair[1] for pair in pairs])
+
+        self._mdata_model = self._set_meta_model()
+        self._sensitivity = max(0.5, min(1.0 - (sens - 1.0), 1.5))
+
+    def scale(self, scores):
+        # The sigmoid is part of the model, so sensitivity is applied to the logits behind its scores.
+        scores = np.clip(scores, 1e-7, 1 - 1e-7)
+        return super().scale(np.log(scores / (1 - scores)))
+
+    def predict(self, chunk):
+        self.interpreter.set_tensor(self._input_layer_idx, np.array(chunk, dtype='float32')[np.newaxis, :])
+
+        self.interpreter.invoke()
+        scores = self.interpreter.get_tensor(self._output_layer_idx)[0]
+
+        by_label = np.zeros(len(self.labels), dtype='float32')
+        by_label[self._to] = self.scale(scores[self._from])
+        return self.label(by_label)
 
 
 class MDataModel:

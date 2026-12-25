@@ -79,3 +79,5 @@ requirements_custom.txt
 
 # Pictures this station drew in the style of a downloaded art pack
 /avian/assets/illustrations/pack-art/
+model/BirdNET_GLOBAL_12K_V3.0_Model_FP16.tflite
+model/*.tflite.part

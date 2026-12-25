@@ -266,6 +266,10 @@ function sendTestNotification(e) {
       <select id="modelsel" name="model" class="testbtn">
       <?php
       $models = array("BirdNET_GLOBAL_6K_V2.4_Model_FP16", "BirdNET_6K_GLOBAL_MODEL");
+      // Offered only once install_birdnet_v3.sh has downloaded the model.
+      if (file_exists(__DIR__ . "/../model/BirdNET_GLOBAL_12K_V3.0_Model_FP16.tflite")) {
+        $models[] = "BirdNET_GLOBAL_12K_V3.0_Model_FP16";
+      }
       foreach($models as $modelName){
           $isSelected = "";
           if($config['MODEL'] == $modelName){

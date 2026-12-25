@@ -203,6 +203,10 @@ if __name__ == '__main__':
             {"confidence": 0.9123, 'sci_name': 'Pica pica'},
             {"confidence": 0.9317, 'sci_name': 'Pica pica'},
             {"confidence": 0.8861, 'sci_name': 'Pica pica'}],
+        "BirdNET_GLOBAL_12K_V3.0_Model_FP16": [
+            {"confidence": 0.8678, 'sci_name': 'Pica pica'},
+            {"confidence": 0.891, 'sci_name': 'Pica pica'},
+            {"confidence": 0.867, 'sci_name': 'Pica pica'}],
     }]
 
     for sample, expected in zip(test_files, results):
