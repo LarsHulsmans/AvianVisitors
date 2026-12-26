@@ -197,8 +197,8 @@ header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline';
   td.n, th.n { text-align: right; }
   td.n { white-space: nowrap; }
   th:last-child, td:last-child { padding-right: 0; }
-  .counts th.n { width: 9em; }
-  .counts th:last-child { width: 30%; }
+  .counts th.n { width: 7em; }
+  .counts th:last-child { width: 26%; }
   .bar { display: flex; height: .7em; border-radius: 4px; overflow: hidden; background: var(--track); margin-top: .45em; }
   .bar i { display: block; } .bar .both { background: var(--both); } .bar .main { background: var(--main); }
   .bar .shadow { background: var(--shadow); }
@@ -217,12 +217,7 @@ header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline';
   .clip .scores { display: block; line-height: 1.4; }
   .filters { display: flex; flex-wrap: wrap; gap: .4em; margin: .8em 0 .2em; }
   #notice { padding: 1em; background: var(--track); border-radius: 10px; }
-  @media (max-width: 600px) {
-    body { padding: 1.4em .9em 3em; }
-    .controls { grid-template-columns: 1fr; }
-    .cards { gap: .5em; }
-    .card { padding: .5em .6em .6em; font-size: .9em; }
-    .card b { font-size: 1.6em; }
+  @media (max-width: 800px) {
     /* Each row: the name, the three counts next to each other, the bar underneath. */
     .counts tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .1em .6em; padding: .5em 0;
                  border-bottom: 1px solid var(--line); }
@@ -232,6 +227,13 @@ header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline';
     .counts td:first-child, .counts td:last-child { grid-column: 1 / -1; }
     .counts th:first-child, .counts th:last-child { display: none; }
     .counts .bar { margin-top: .2em; }
+  }
+  @media (max-width: 600px) {
+    body { padding: 1.4em .9em 3em; }
+    .controls { grid-template-columns: 1fr; }
+    .cards { gap: .5em; }
+    .card { padding: .5em .6em .6em; font-size: .9em; }
+    .card b { font-size: 1.6em; }
     .clip audio { flex-basis: 100%; max-width: none; }
     .clip .answers { flex: 1 1 100%; }
     .clip .answers button { flex: 1; padding: .3em .2em; }
