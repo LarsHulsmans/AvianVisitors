@@ -167,55 +167,88 @@ header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline';
   :root { --paper: #fcfcfb; --ink: #1a1612; --soft: #908576; --line: rgba(26,22,18,0.14); --track: #f3f2ee;
           --both: #4a3f31; --main: #b98a3e; --shadow: #3f7a8c; }
   * { box-sizing: border-box; }
-  body { margin: 0 auto; padding: 2.2em 1.2em 4em; max-width: 980px; background: var(--paper); color: var(--ink);
+  body { margin: 0 auto; padding: 2em 1.2em 4em; max-width: 900px; background: var(--paper); color: var(--ink);
          font: 16px/1.5 ui-serif, "Iowan Old Style", "Apple Garamond", Georgia, serif; }
-  h1 { font-size: 1.9em; font-weight: 500; margin: 0 0 .1em; }
-  h2 { font-size: 1.2em; font-weight: 600; margin: 2.2em 0 .5em; }
+  h1 { font-size: 1.8em; font-weight: 500; line-height: 1.2; margin: 0 0 .2em; }
+  h2 { font-size: 1.15em; font-weight: 600; margin: 2.6em 0 .5em; padding-top: 1em; border-top: 1px solid var(--line); }
   p { margin: .4em 0 .9em; max-width: 46em; }
   a { color: inherit; text-decoration-color: var(--line); text-underline-offset: 3px; }
   .soft, small { color: var(--soft); }
-  .mono, td.n, th.n, input, select, button { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .82em; }
-  .controls { display: flex; flex-wrap: wrap; gap: .5em 1.6em; align-items: center; margin: 1.4em 0; padding: .8em 1em;
-              background: var(--track); border-radius: 10px; }
-  .controls label { display: flex; align-items: center; gap: .5em; }
-  input[type=range] { width: 9em; }
-  select, button { padding: .3em .7em; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
-                   color: var(--ink); cursor: pointer; }
-  button.on { background: var(--ink); color: var(--paper); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .8em; }
-  .card { border: 1px solid var(--line); border-radius: 10px; padding: .8em 1em; }
-  .card b { display: block; font-size: 1.9em; font-weight: 500; line-height: 1.2; }
+  .mono, td.n, input, select, button { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .82em; }
+  .controls { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: 1em 1.8em; align-items: end;
+              margin: 1.4em 0 1em; padding: .9em 1.1em 1em; background: var(--track); border-radius: 10px; }
+  .controls label { display: grid; gap: .35em; }
+  .controls .mono { float: right; }
+  input[type=range] { width: 100%; margin: 0; height: 2.2em; }
+  #main { accent-color: var(--main); } #shadow { accent-color: var(--shadow); }
+  select, button { min-height: 2.2em; padding: .3em .8em; border: 1px solid var(--line); border-radius: 6px;
+                   background: var(--paper); color: var(--ink); cursor: pointer; }
+  button.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8em; }
+  .card { border: 1px solid var(--line); border-radius: 10px; padding: .7em 1em .8em; line-height: 1.3; }
+  .card b { display: block; font-size: 1.9em; font-weight: 500; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .card b small { font-size: .45em; font-weight: 400; }
   .card.both { border-top: 4px solid var(--both); } .card.main { border-top: 4px solid var(--main); }
   .card.shadow { border-top: 4px solid var(--shadow); }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .3em .6em .3em 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-weight: 600; font-size: .85em; color: var(--soft); }
-  td.n, th.n { text-align: right; white-space: nowrap; }
-  .bar { display: flex; height: .7em; min-width: 120px; border-radius: 4px; overflow: hidden; background: var(--track);
-         margin-top: .45em; }
+  #timing { font-size: .9em; margin-top: .9em; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: .45em .9em .45em 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: .85em; line-height: 1.3; color: var(--soft); vertical-align: bottom; }
+  td.n, th.n { text-align: right; }
+  td.n { white-space: nowrap; }
+  th:last-child, td:last-child { padding-right: 0; }
+  .counts th.n { width: 9em; }
+  .counts th:last-child { width: 30%; }
+  .bar { display: flex; height: .7em; border-radius: 4px; overflow: hidden; background: var(--track); margin-top: .45em; }
   .bar i { display: block; } .bar .both { background: var(--both); } .bar .main { background: var(--main); }
   .bar .shadow { background: var(--shadow); }
   .tag { display: inline-block; padding: 0 .5em; border-radius: 4px; color: #fff; font-size: .78em;
-         font-family: ui-monospace, Menlo, monospace; }
+         font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
   .tag.main { background: var(--main); } .tag.shadow { background: var(--shadow); }
-  .clip { padding: .7em 0; border-bottom: 1px solid var(--line); }
-  .clip audio { height: 32px; vertical-align: middle; margin: .35em .8em .35em 0; max-width: 100%; }
-  .clip .answers { white-space: nowrap; }
-  .filters { display: flex; flex-wrap: wrap; gap: .4em; margin: .6em 0; }
+  .clip { padding: .8em 0; border-bottom: 1px solid var(--line); }
+  .clip .head { display: flex; flex-wrap: wrap; gap: 0 .6em; align-items: baseline; }
+  .clip .head small { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .clip .play { display: flex; flex-wrap: wrap; gap: .5em .9em; align-items: center; margin: .5em 0 .35em; }
+  .clip audio { flex: 1 1 16em; max-width: 26em; min-width: 0; height: 32px; }
+  .clip .answers { display: flex; }
+  .clip .answers button { border-radius: 0; margin-left: -1px; white-space: nowrap; }
+  .clip .answers button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+  .clip .answers button:last-child { border-radius: 0 6px 6px 0; }
+  .clip .scores { display: block; line-height: 1.4; }
+  .filters { display: flex; flex-wrap: wrap; gap: .4em; margin: .8em 0 .2em; }
   #notice { padding: 1em; background: var(--track); border-radius: 10px; }
+  @media (max-width: 600px) {
+    body { padding: 1.4em .9em 3em; }
+    .controls { grid-template-columns: 1fr; }
+    .cards { gap: .5em; }
+    .card { padding: .5em .6em .6em; font-size: .9em; }
+    .card b { font-size: 1.6em; }
+    /* Each row: the name, the three counts next to each other, the bar underneath. */
+    .counts tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .1em .6em; padding: .5em 0;
+                 border-bottom: 1px solid var(--line); }
+    .counts th, .counts td { border: 0; padding: 0; }
+    .counts th.n { width: auto; }
+    .counts th.n, .counts td.n { text-align: left; }
+    .counts td:first-child, .counts td:last-child { grid-column: 1 / -1; }
+    .counts th:first-child, .counts th:last-child { display: none; }
+    .counts .bar { margin-top: .2em; }
+    .clip audio { flex-basis: 100%; max-width: none; }
+    .clip .answers { flex: 1 1 100%; }
+    .clip .answers button { flex: 1; padding: .3em .2em; }
+  }
 </style>
 <h1>Model test</h1>
 <p class="soft" id="subtitle">Loading…</p>
 <div id="notice" hidden></div>
 <div id="content" hidden>
   <div class="controls">
-    <label>Period <select id="days"><option value="1">last day</option><option value="7">7 days</option>
+    <label><span>Period</span> <select id="days"><option value="1">last day</option><option value="7">7 days</option>
       <option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option>
     </select></label>
-    <label><span class="tag main" id="mainName">main</span> cutoff
-      <input type="range" id="main" min="0.25" max="0.95" step="0.05" value="0.7"> <span class="mono" id="mainValue"></span></label>
-    <label><span class="tag shadow" id="shadowName">shadow</span> cutoff
-      <input type="range" id="shadow" min="0.25" max="0.95" step="0.05" value="0.7"> <span class="mono" id="shadowValue"></span></label>
+    <label><span><span class="tag main" id="mainName">main</span> cutoff <span class="mono" id="mainValue"></span></span>
+      <input type="range" id="main" min="0.25" max="0.95" step="0.05" value="0.7"></label>
+    <label><span><span class="tag shadow" id="shadowName">shadow</span> cutoff <span class="mono" id="shadowValue"></span></span>
+      <input type="range" id="shadow" min="0.25" max="0.95" step="0.05" value="0.7"></label>
   </div>
   <div class="cards" id="cards"></div>
   <p class="soft" id="timing"></p>
@@ -226,10 +259,10 @@ header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline';
   <table id="ears"></table>
 
   <h2>By species</h2>
-  <table id="species"></table>
+  <table id="species" class="counts"></table>
 
   <h2>By day</h2>
-  <table id="daily"></table>
+  <table id="daily" class="counts"></table>
 
   <h2>Where they differ</h2>
   <p class="soft">The newest 400 windows in which only one model reports the species. “The other model” shows what
@@ -288,12 +321,12 @@ function renderDifferences() {
     const by = row.main >= state.data.main ? 'main' : 'shadow';
     const id = row.recording + '|' + row.start + '|' + row.sci_name;
     const url = clipUrl(row.clip);
-    return '<div class="clip" data-id="' + esc(id) + '"><span class="tag ' + by + '">only ' + esc(state.names[by === 'main' ? 0 : 1]) +
-      '</span> <b>' + esc(row.com_name) + '</b> <small>' + esc(row.date) + ' ' + esc(row.time) + '</small><br>' +
-      (url ? '<audio controls preload="none" src="' + esc(url) + '"></audio>' : '<small>no clip kept </small>') +
+    return '<div class="clip" data-id="' + esc(id) + '"><div class="head"><span class="tag ' + by + '">only ' + esc(state.names[by === 'main' ? 0 : 1]) +
+      '</span> <b>' + esc(row.com_name) + '</b> <small>' + esc(row.date) + ' ' + esc(row.time) + '</small></div><div class="play">' +
+      (url ? '<audio controls preload="none" src="' + esc(url) + '"></audio>' : '<small>no clip kept</small>') +
       '<span class="answers">' + [['yes', 'It is there'], ['no', 'It is not'], ['unsure', "Can't tell"]].map(([value, text]) =>
         '<button data-answer="' + value + '"' + (answers[id] === value ? ' class="on"' : '') + '>' + text + '</button>').join(' ') +
-      '</span><br><small>' + esc(state.names[0]) + ' ' + (row.main ? row.main.toFixed(2) : 'below 0.25') + ' · ' +
+      '</span></div><small class="scores">' + esc(state.names[0]) + ' ' + (row.main ? row.main.toFixed(2) : 'below 0.25') + ' · ' +
       esc(state.names[1]) + ' ' + (row.shadow ? row.shadow.toFixed(2) : 'below 0.25') +
       (row.other_heard ? ' · the other model: ' + esc(row.other_heard) : '') + '</small></div>';
   }).join('') : '<p class="soft">Nothing here for this selection.</p>';
@@ -304,7 +337,7 @@ function render() {
   const total = data.totals.both + data.totals.main_only + data.totals.shadow_only;
   $('cards').innerHTML = [['both', 'Both models', data.totals.both], ['main', 'Only ' + state.names[0], data.totals.main_only],
     ['shadow', 'Only ' + state.names[1], data.totals.shadow_only]].map(([kind, label, count]) =>
-    '<div class="card ' + kind + '"><b>' + (count || 0) + '</b>' + esc(label) + ' <small>' + pct(count, total) + '</small></div>').join('');
+    '<div class="card ' + kind + '"><b>' + (count || 0) + ' <small>' + pct(count, total) + '</small></b>' + esc(label) + '</div>').join('');
   $('timing').textContent = data.station.recordings + ' recordings compared since ' + data.from + ', last one ' + data.station.last +
     '. Extra work per 15-second recording: ' + (data.station.main_seconds + data.station.shadow_seconds).toFixed(1) +
     ' s on average, ' + data.station.slowest + ' s at most.';
