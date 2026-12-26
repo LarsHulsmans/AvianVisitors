@@ -257,10 +257,11 @@
   function removeLS(k) { try { localStorage.removeItem(k); } catch (e) { } }
 
   // While a second model listens along (SHADOW_MODEL), an admin can have this
-  // browser show what that model heard instead (menu, "model"). The station's
-  // own model stays the default, and the frame always shows it. Switching
-  // reloads the page, so this is read once.
+  // browser show what that model heard instead (the switch next to the time
+  // picker). The station's own model stays the default, and the frame always
+  // shows it. Switching reloads the page, so this is read once.
   var WEBSITE_MODEL_KEY = 'bird:model';
+  var WEBSITE_MODEL_NAMES_KEY = 'bird:modelNames';
   var websiteModel = !window.__avianFrameCapture && readLS(WEBSITE_MODEL_KEY, '') === 'shadow' ? 'shadow' : '';
 
   // Educator capture and folder scopes are browser-local selections. The
@@ -1083,13 +1084,57 @@
     });
   });
 
+  // The model switch: shown once the menu names two models (admins, while a
+  // second model listens along), and for as long as this browser shows the
+  // second one, so there is always a way back.
+  var modelPick = document.getElementById('modelPick');
+  function modelPickLabel(name) {
+    var version = /(\d+(?:\.\d+)+)$/.exec(name);
+    return version ? version[1] : name;
+  }
+  function syncModelPick(models) {
+    if (!modelPick || window.__avianFrameCapture) return;
+    if (models === undefined) {
+      try { models = JSON.parse(readLS(WEBSITE_MODEL_NAMES_KEY, 'null')); } catch (e) { models = null; }
+    } else if (models) {
+      writeLS(WEBSITE_MODEL_NAMES_KEY, JSON.stringify({ main: models.main, shadow: models.shadow }));
+    } else {
+      // The comparison is gone: the station answers with its own model again.
+      removeLS(WEBSITE_MODEL_NAMES_KEY);
+      removeLS(WEBSITE_MODEL_KEY);
+    }
+    var known = !!models && typeof models.main === 'string' && typeof models.shadow === 'string';
+    modelPick.hidden = !known;
+    if (!known) return;
+    [].forEach.call(modelPick.querySelectorAll('button'), function (b) {
+      var name = models[b.dataset.model];
+      b.textContent = modelPickLabel(name);
+      b.title = name;
+      b.setAttribute('aria-label', name);
+      b.setAttribute('aria-current', (b.dataset.model === 'shadow') === (websiteModel === 'shadow') ? 'true' : 'false');
+    });
+    syncPill(modelPick);
+  }
+  if (modelPick) {
+    modelPick.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button');
+      if (!b || (b.dataset.model === 'shadow') === (websiteModel === 'shadow')) return;
+      if (b.dataset.model === 'shadow') writeLS(WEBSITE_MODEL_KEY, 'shadow');
+      else removeLS(WEBSITE_MODEL_KEY);
+      location.reload();
+    });
+    if (websiteModel === 'shadow') syncModelPick();
+  }
+
   // Open-space click advances these segmented toggles to the next option.
   wireToggleAdvance(slider);
   wireToggleAdvance(winPick);
+  wireToggleAdvance(modelPick);
   wireToggleAdvance(atlasSortEl);
   wireToggleAdvance(document.getElementById('modalPoseToggle'));
   function syncAllPills() {
     syncPill(slider); syncPill(winPick);
+    if (modelPick && !modelPick.hidden) syncPill(modelPick);
     if (atlasSortEl) syncPill(atlasSortEl);
     var cp = document.getElementById('chartPick');
     if (cp) syncPill(cp);
@@ -6809,6 +6854,7 @@
   }
 
   function showAdminLocked(message, recovery, revealDrawer, installationRecovery) {
+    if (modelPick && websiteModel !== 'shadow') modelPick.hidden = true;
     var wasAdminOn = document.body.classList.contains('admin-on');
     var previousAdminSect = adminSect;
     var focusBeforeLock = document.activeElement;
@@ -7176,6 +7222,7 @@
         return r.json().then(function (j) {
           if (probeGeneration !== adminUnlockProbeGeneration) return;
           renderMenu(j.items || [], j.auth || {});
+          syncModelPick(j.models || null);
           // Notification dot on the menu button itself when something
           // inside is waiting (instant cutouts awaiting their upgrade).
           menuBtn.classList.toggle('has-dot', (j.chroma || 0) > 0);
@@ -7235,6 +7282,7 @@
           lockHint.textContent = '';
           publishAdminActivity(Date.now(), true);
           renderMenu(j.items || [], j.auth || {});
+          syncModelPick(j.models || null);
         });
       } else if (r.status === 401) {
         return r.json().catch(function () { return {}; }).then(function (body) {
@@ -7271,13 +7319,6 @@
     if (it && it.full) classes.push('full');
     var cls = classes.length ? ' class="' + classes.join(' ') + '"' : '';
     var dot = it && it.dot ? '<i class="notif-dot"></i>' : '';
-    if (it && it.models) {
-      var shown = websiteModel === 'shadow' ? 'shadow' : 'main';
-      var other = shown === 'shadow' ? 'main' : 'shadow';
-      return '<a' + cls + ' href="' + href + '" data-website-model="' + other + '"><span>' + label + ': '
-        + escHtml(it.models[shown] || '') + '<span class="l-hint">switch to ' + escHtml(it.models[other] || '')
-        + '</span></span></a>';
-    }
     return '<a' + cls + ' href="' + href + '"' + attrs + '><span>' + label + dot + '</span></a>';
   }
 
@@ -7684,14 +7725,6 @@
     // drawer to keep the stream going; those links open a new tab).
     var menuLinks = items.querySelector('.menu-links');
     if (menuLinks) menuLinks.addEventListener('click', function (ev) {
-      var model = ev.target.closest('a[data-website-model]');
-      if (model) {
-        ev.preventDefault();
-        if (model.dataset.websiteModel === 'shadow') writeLS(WEBSITE_MODEL_KEY, 'shadow');
-        else removeLS(WEBSITE_MODEL_KEY);
-        location.reload();
-        return;
-      }
       if (ev.target.closest('a')) closeDd();
     });
     var liveAudioHost = items.querySelector('[data-live-audio-host]');

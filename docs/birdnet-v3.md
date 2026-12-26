@@ -99,10 +99,10 @@ neither model can grade itself. The marks are kept in the browser you use.
 
 ### Looking at the website through the second model
 
-Once the comparison has data, the menu (station admins only) has a row
-**model: BirdNET 2.4**. Clicking it reloads the website with what V3.0 heard:
-the collage, the stats and the atlas then come from the comparison database
-instead of the station's detections. Clicking it again switches back.
+Once the comparison has data, station admins get a small switch next to the
+time picker: **2.4 | 3.0**. Choosing 3.0 reloads the website with what V3.0
+heard: the collage, the stats and the atlas then come from the comparison
+database instead of the station's detections. Choosing 2.4 switches back.
 
 - The choice is kept in the browser you make it in. Every other visitor, the
   frame and BirdWeather keep getting the station's own model.
@@ -117,7 +117,7 @@ instead of the station's detections. Clicking it again switches back.
   own detections.
 
 To stop, remove the `SHADOW_MODEL` line and restart `birdnet_analysis`. The
-database and clips stay until you delete `~/BirdSongs/Shadow`; the menu row
+database and clips stay until you delete `~/BirdSongs/Shadow`; the switch
 stays with them.
 
 A failure in the second model is logged and never stops the normal analysis.

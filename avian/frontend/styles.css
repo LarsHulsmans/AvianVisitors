@@ -205,8 +205,9 @@
   @media (max-width: 700px) { :root { --ctl-h: 27px; } }
   .top {
     position: fixed; top: 22px; left: 0; right: 0;
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 0 28px; z-index: 30; pointer-events: none;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    /* The right side stays clear of the menu button, which is fixed on its own. */
+    padding: 0 120px 0 28px; z-index: 30; pointer-events: none;
   }
   .top > * { pointer-events: auto; }
   .top .window-pick {
@@ -226,6 +227,7 @@
   .top .window-pick button:hover { color: var(--ink); }
   .top .window-pick button[aria-current="true"] { color: var(--ink); }
   body.educator-scoped #winPick { display: none; }
+  .top #modelPick[hidden], body.educator-scoped #modelPick { display: none; }
   .menu-btn {
     background: var(--paper); border: 0; color: var(--ink);
     font: 11px/1 ui-monospace, Menlo, monospace; padding: 0 14px;
@@ -240,7 +242,7 @@
   /* Compact top bar on mobile - the time-window pill goes from
      spacious to thumb-tight without losing legibility. */
   @media (max-width: 700px) {
-    .top { top: 12px; padding: 0 12px; }
+    .top { top: 12px; padding: 0 80px 0 12px; gap: 6px; }
     .top .window-pick { padding: 3px; }
     .top .window-pick button {
       font-size: 8.5px; padding: 6px 10px; letter-spacing: 0.12em;
@@ -1087,7 +1089,6 @@
     letter-spacing: 0; color: var(--ink-soft); margin-top: 2px;
   }
   .menu-links a.full { grid-column: 1 / -1; }
-  .menu-links a[data-website-model] { text-align: center; }
 
   /* External BirdNET pages - small grid of cards */
   .menu-links {

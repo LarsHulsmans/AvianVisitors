@@ -174,14 +174,11 @@ if (!empty($educatorProfile['valid']) && !empty($educatorProfile['enabled'])) {
 $shadowModelDb = shadow_model_db($_SERVER);
 if ($shadowModelDb !== null) {
     $items[] = ['label' => 'model test', 'href' => '/avian/api/birdnet-api.php?action=model-compare', 'native' => false];
-    // Lets this browser show what the second model heard; the page sends &model=shadow to birdnet-api.php.
-    $shadowModelNames = shadow_model_names($shadowModelDb);
-    if ($shadowModelNames !== null) {
-        $items[] = ['label' => 'model', 'href' => '#', 'native' => true, 'full' => true, 'models' => $shadowModelNames];
-    }
 }
 echo json_encode([
     'items' => $items,
+    // The two models of the page's model switch, which sends &model=shadow to birdnet-api.php.
+    'models' => $shadowModelDb !== null ? shadow_model_names($shadowModelDb) : null,
     'chroma' => $chroma,
     'auth' => [
         'required' => $passwordRequired,

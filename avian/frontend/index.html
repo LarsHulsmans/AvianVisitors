@@ -14,7 +14,7 @@
 function systemTheme(){try{return window.matchMedia&&window.matchMedia(q).matches?'dark':'light';}catch(e){return'light';}}
 function preference(){try{var v=localStorage.getItem('bird:theme:v2');if(v==='auto'||v==='light'||v==='dark')return v;var old=localStorage.getItem('bird:theme');return old==='light'||old==='dark'?old:'auto';}catch(e){return'auto';}}
 var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemTheme());})();</script>
-  <link rel="stylesheet" href="./styles.css?v=r198">
+  <link rel="stylesheet" href="./styles.css?v=r199">
   <link rel="stylesheet" href="./bundles.css?v=r3">
   <link rel="stylesheet" href="./stamps.css?v=r355">
   <link rel="stylesheet" href="./stamp-batch-root.css?v=r254">
@@ -48,6 +48,11 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
     <button data-h="24"  type="button">24H</button>
     <button data-h="168" type="button">7D</button>
     <button data-h="1000000" type="button">ALL</button>
+  </div>
+  <div class="window-pick" id="modelPick" role="tablist" aria-label="Model" hidden>
+    <i class="seg-pill" aria-hidden="true"></i>
+    <button data-model="main" type="button" aria-current="true"></button>
+    <button data-model="shadow" type="button"></button>
   </div>
 </header>
 
@@ -400,6 +405,6 @@ var p=preference();d.setAttribute('data-theme',p==='light'||p==='dark'?p:systemT
   <script src="./stamp-batch-b.js?v=r318"></script>
 <script src="./stamp-batch-c.js?v=r235"></script>
 <script src="./bundle-ui.js?v=r13"></script>
-<script src="./apt.js?v=r248"></script>
+<script src="./apt.js?v=r249"></script>
 </body>
 </html>
