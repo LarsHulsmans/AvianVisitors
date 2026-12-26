@@ -890,6 +890,7 @@ const transactionContext = {
   educatorDataLoading: false,
   statsContextSeq: 0,
   currentHours: 24,
+  currentToday: false,
   hourlyDate: null,
   DATA: {
     stats: { scope: 'A' }, lifelist: { scope: 'A' }, timeseries: { scope: 'A' },
@@ -936,6 +937,7 @@ vm.runInContext([
   functionSource('setEducatorDataLoading'),
   functionSource('resetScopedDataCaches'),
   functionSource('applyEducatorScope'),
+  functionSource('windowToday'),
   functionSource('refreshAll'),
 ].join('\n'), transactionContext);
 transactionContext.applyEducatorScope({ id: c2, kind: 'capture', label: 'Scope B', revision: 1 }, { refresh: false });

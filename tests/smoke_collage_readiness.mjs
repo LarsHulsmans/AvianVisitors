@@ -34,7 +34,8 @@ const refresh = {
   window: {},
   DATA: { calendar: {}, recent: null },
   educatorScopeBlocked: false, educatorDataLoading: false, educatorScopeGeneration: 0,
-  currentHours: 24, hourlyDate: null, console,
+  currentHours: 24, currentToday: false, hourlyDate: null, console,
+  windowToday() { return refresh.currentToday; },
   educatorScopeId() { return ''; },
   educatorScopeRequest() { return { generation: 0, scopeId: '' }; },
   scopedFetchJson(action) {
@@ -58,13 +59,14 @@ assert.equal(siteName, 'Garden birds', 'the early collage carries its station ti
 finishStats({});
 await pending;
 
-for (const mode of ['transactional', 'changed-scope', 'changed-window', 'frame', 'frame-stats-error']) {
+for (const mode of ['transactional', 'changed-scope', 'changed-window', 'changed-today', 'frame', 'frame-stats-error']) {
   let finishRecent;
   refresh.DATA.recent = null;
   refresh.educatorDataLoading = mode === 'transactional';
   refresh.window.__avianFrameCapture = mode.startsWith('frame');
   refresh.educatorScopeGeneration = 0;
   refresh.currentHours = 24;
+  refresh.currentToday = false;
   refresh.setEducatorDataLoading = loading => { refresh.educatorDataLoading = loading; };
   refresh.scopedFetchJson = action => action === 'stats' ? new Promise(resolve => { finishStats = resolve; })
     : action === 'recent' ? new Promise(resolve => { finishRecent = resolve; }) : Promise.resolve({});
@@ -72,6 +74,7 @@ for (const mode of ['transactional', 'changed-scope', 'changed-window', 'frame',
   const inFlight = refresh.refreshAll();
   if (mode === 'changed-scope') refresh.educatorScopeGeneration++;
   if (mode === 'changed-window') refresh.currentHours = 12;
+  if (mode === 'changed-today') refresh.currentToday = true;
   finishRecent({ species: [bird] });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(earlyDraws, before, `${mode} cannot use the ordinary early-render path`);

@@ -1032,15 +1032,23 @@
     }
   });
   var winBtns = [].slice.call(winPick.querySelectorAll('button'));
-  var currentHours = +readLS('bird:window', '24') || 24;
+  // TODAY (since local midnight, like the frame's "today" mode) is the
+  // default. It behaves as a 24-hour window everywhere except that the
+  // detections are fetched with today=1. The frame sets its own window.
+  var storedWindow = readLS('bird:window', window.__avianFrameCapture ? '24' : 'today');
+  var currentToday = storedWindow === 'today';
+  var currentHours = currentToday ? 24 : (+storedWindow || 24);
+  function windowToday() { return currentToday && !educatorScopeId(); }
   winBtns.forEach(function (b) {
-    b.setAttribute('aria-current', (+b.dataset.h === currentHours) ? 'true' : 'false');
+    var current = (b.dataset.today === '1') === currentToday && +b.dataset.h === currentHours;
+    b.setAttribute('aria-current', current ? 'true' : 'false');
   });
   winBtns.forEach(function (b) {
     b.addEventListener('click', function () {
       winBtns.forEach(function (x) { x.setAttribute('aria-current', x === b ? 'true' : 'false'); });
       currentHours = +b.dataset.h;
-      writeLS('bird:window', String(currentHours));
+      currentToday = b.dataset.today === '1';
+      writeLS('bird:window', currentToday ? 'today' : String(currentHours));
       syncPill(winPick);
       // Actual data refresh is wired below via refreshRecent().
     });
@@ -3682,7 +3690,7 @@
   }
   // Human label for the current time-window picker selection - replaces
   // a bare "window" with the span it actually covers. Thresholds match
-  // the winPick buttons (1H / 12H / 24H / 7D / ALL).
+  // the winPick buttons (1H / 12H / TODAY / 24H / 7D / ALL).
   function windowLabel(h, windowData) {
     if (windowData && windowData.midnight_clamped) return 'since midnight';
     if (h <= 1) return 'this hour';
@@ -6060,17 +6068,19 @@
     var request = educatorScopeRequest();
     var forDate = currentHours >= 1000000 && !educatorScopeId() ? hourlyDate : null;
     var forHours = educatorScopeId() ? 1000000 : currentHours;
+    var forToday = windowToday();
     return Promise.all([
       scopedFetchJson('stats', { date: forDate }, request),
       scopedFetchJson('firstseen', { limit: 10, date: forDate }, request),
-      scopedFetchJson('recent', { hours: forHours, date: forDate }, request),
+      scopedFetchJson('recent', { hours: forHours, today: forToday ? 1 : null, date: forDate }, request),
       scopedFetchJson('rhythm', { hours: forHours, date: forDate }, request),
       scopedFetchJson('hourly', { date: forDate }, request),
     ]).then(function (parts) {
       if (!educatorBatchIsCurrent(parts, request)
         || seq !== statsContextSeq
         || (!request.scopeId && forDate !== hourlyDate)
-        || forHours !== (educatorScopeId() ? 1000000 : currentHours)) return;
+        || forHours !== (educatorScopeId() ? 1000000 : currentHours)
+        || forToday !== windowToday()) return;
       DATA.stats = parts[0];
       DATA.firstseen = parts[1];
       DATA.statsRecent = parts[2];
@@ -6087,11 +6097,13 @@
     // lands later - we discard the stale response so the collage
     // never reverts to a different window.
     var forHours = educatorScopeId() ? 1000000 : currentHours;
+    var forToday = windowToday();
     var request = educatorScopeRequest();
-    return scopedFetchJson('recent', { hours: forHours }, request)
+    return scopedFetchJson('recent', { hours: forHours, today: forToday ? 1 : null }, request)
       .then(function (j) {
         if (request.generation !== educatorScopeGeneration
-          || forHours !== (educatorScopeId() ? 1000000 : currentHours)) return; // window or scope changed mid-flight
+          || forHours !== (educatorScopeId() ? 1000000 : currentHours)
+          || forToday !== windowToday()) return; // window or scope changed mid-flight
         if (typeof j.site_name === 'string') applySiteName(j.site_name);
         DATA.recent = j; renderWindowDependent(animate);
       })
@@ -6100,6 +6112,7 @@
   function refreshAll(animate) {
     if (educatorScopeBlocked) return Promise.resolve(false);
     var forHours = educatorScopeId() ? 1000000 : currentHours;
+    var forToday = windowToday();
     var request = educatorScopeRequest();
     var liveStats = hourlyDate === null || !!educatorScopeId();
     var transactional = educatorDataLoading || !!request.scopeId;
@@ -6107,10 +6120,10 @@
     function tolerate(fetching) {
       return transactional ? fetching : fetching.catch(function () { return null; });
     }
-    var recent = scopedFetchJson('recent', { hours: forHours }, request).then(function (data) {
+    var recent = scopedFetchJson('recent', { hours: forHours, today: forToday ? 1 : null }, request).then(function (data) {
       if (!data || !Array.isArray(data.species)) throw new Error('invalid recent detections');
       if (!window.__avianFrameCapture && !transactional && request.generation === educatorScopeGeneration
-        && !educatorScopeId() && forHours === currentHours) {
+        && !educatorScopeId() && forHours === currentHours && forToday === currentToday) {
         DATA.recent = data;
         if (typeof data.site_name === 'string') applySiteName(data.site_name);
         renderCollageFromData(animate);
@@ -6141,7 +6154,8 @@
       // Only accept the recent slice if the window hasn't changed
       // since this poll started - otherwise keep what's there.
       if (request.generation === educatorScopeGeneration
-        && forHours === (educatorScopeId() ? 1000000 : currentHours) && parts[4]) {
+        && forHours === (educatorScopeId() ? 1000000 : currentHours)
+        && forToday === windowToday() && parts[4]) {
         DATA.recent = parts[4];
         if (stillLiveStats) DATA.statsRecent = parts[4];
         if (typeof parts[4].site_name === 'string') applySiteName(parts[4].site_name);
