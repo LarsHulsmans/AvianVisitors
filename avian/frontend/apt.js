@@ -256,6 +256,13 @@
   function writeLS(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }
   function removeLS(k) { try { localStorage.removeItem(k); } catch (e) { } }
 
+  // While a second model listens along (SHADOW_MODEL), an admin can have this
+  // browser show what that model heard instead (menu, "model"). The station's
+  // own model stays the default, and the frame always shows it. Switching
+  // reloads the page, so this is read once.
+  var WEBSITE_MODEL_KEY = 'bird:model';
+  var websiteModel = !window.__avianFrameCapture && readLS(WEBSITE_MODEL_KEY, '') === 'shadow' ? 'shadow' : '';
+
   // Educator capture and folder scopes are browser-local selections. The
   // server may also apply the active capture automatically when no explicit
   // scope is sent. Keep the preference and the effective dataset scope
@@ -382,6 +389,7 @@
       if (value === undefined || value === null || value === '') return;
       url += '&' + encodeURIComponent(key) + '=' + encodeURIComponent(value);
     });
+    if (websiteModel === 'shadow' && action !== 'scope-probe') url += '&model=shadow';
     return appendEducatorScope(url, scopeId);
   }
   function mediaApiUrl(endpoint, params, scopeId) {
@@ -7263,6 +7271,13 @@
     if (it && it.full) classes.push('full');
     var cls = classes.length ? ' class="' + classes.join(' ') + '"' : '';
     var dot = it && it.dot ? '<i class="notif-dot"></i>' : '';
+    if (it && it.models) {
+      var shown = websiteModel === 'shadow' ? 'shadow' : 'main';
+      var other = shown === 'shadow' ? 'main' : 'shadow';
+      return '<a' + cls + ' href="' + href + '" data-website-model="' + other + '"><span>' + label + ': '
+        + escHtml(it.models[shown] || '') + '<span class="l-hint">switch to ' + escHtml(it.models[other] || '')
+        + '</span></span></a>';
+    }
     return '<a' + cls + ' href="' + href + '"' + attrs + '><span>' + label + dot + '</span></a>';
   }
 
@@ -7669,6 +7684,14 @@
     // drawer to keep the stream going; those links open a new tab).
     var menuLinks = items.querySelector('.menu-links');
     if (menuLinks) menuLinks.addEventListener('click', function (ev) {
+      var model = ev.target.closest('a[data-website-model]');
+      if (model) {
+        ev.preventDefault();
+        if (model.dataset.websiteModel === 'shadow') writeLS(WEBSITE_MODEL_KEY, 'shadow');
+        else removeLS(WEBSITE_MODEL_KEY);
+        location.reload();
+        return;
+      }
       if (ev.target.closest('a')) closeDd();
     });
     var liveAudioHost = items.querySelector('[data-live-audio-host]');
@@ -9797,7 +9820,7 @@
             + '<span class="date-time"><b>' + fmtDateLine(d.d, d.t) + '</b></span>'
             + '</button>'
             + '<div class="rec-spectro" aria-hidden="true">'
-            + '<div class="rec-spectro-loading">loading spectrogram...</div>'
+            + '<div class="rec-spectro-loading">' + (d.file ? 'loading spectrogram...' : 'no clip kept') + '</div>'
             + '<div class="rec-spectro-played"></div>'
             + '<div class="rec-loop-region" aria-hidden="true"></div>'
             + '<div class="rec-spectro-cursor"></div>'
@@ -9805,7 +9828,7 @@
             + '<button class="rec-loop-handle" data-edge="start" type="button" role="slider" aria-label="Repeat section start" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="-1"></button>'
             + '<button class="rec-loop-handle" data-edge="end" type="button" role="slider" aria-label="Repeat section end" aria-valuemin="0" aria-valuemax="100" aria-valuenow="25" tabindex="-1"></button>'
             + '<div class="rec-player-controls">'
-            + '<button class="rec-player-toggle" type="button" aria-label="Play recording">' + ICON_PLAY + '</button>'
+            + '<button class="rec-player-toggle" type="button" aria-label="Play recording"' + (d.file ? '' : ' disabled') + '>' + ICON_PLAY + '</button>'
             + '<span class="rec-player-time" aria-hidden="true">0:00 / --:--</span>'
             + '<button class="rec-loop-toggle" type="button" aria-label="Repeat a selected section" aria-pressed="false">' + ICON_LOOP + '<span>loop</span></button>'
             + '</div>'

@@ -17,6 +17,9 @@
 //   calendar    - detection totals by calendar date
 //   model-compare - the model test page (model-compare.php)
 //
+// &model=shadow answers any of them from what the second model heard
+// (SHADOW_MODEL, shadow-model.php) instead of the station's own detections.
+//
 // Default LAN deploy ships without auth. If you've exposed the Pi via
 // Cloudflare or a tunnel, add a Caddy `basic_auth` matcher around the
 // /avian/api/* path - see avian/forwarding/.
@@ -30,6 +33,7 @@ header('Cross-Origin-Resource-Policy: same-origin');
 require_once __DIR__ . '/educator-scope.php';
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/detection-correction.php';
+require_once __DIR__ . '/shadow-model.php';
 
 // PHP resolves __DIR__ through symlinks to the realpath. This script
 // lives at $HOME/BirdNET-Pi/avian/api/birdnet-api.php (served via the
@@ -82,6 +86,19 @@ function publicConfigFlag(string $path, string $key): bool {
         }
     }
     return in_array($value, ['1', 'true', 'yes', 'on'], true);
+}
+
+// The score from which the second model's candidates count as detections:
+// SHADOW_CONFIDENCE, or else the station's own CONFIDENCE. Candidates below
+// 0.25 are not stored (shadow.py).
+function shadowModelCutoff(string $path): float {
+    $found = [];
+    $lines = is_readable($path) && !is_dir($path) ? @file($path, FILE_IGNORE_NEW_LINES) : false;
+    $pattern = '/^\s*(?:export\s+)?(SHADOW_CONFIDENCE|CONFIDENCE)\s*=\s*["\']?(0?\.\d+|[01])["\']?\s*(?:#.*)?$/';
+    foreach (is_array($lines) ? $lines : [] as $line) {
+        if (preg_match($pattern, $line, $match) === 1) $found[$match[1]] = (float)$match[2];
+    }
+    return min(0.99, max(0.25, $found['SHADOW_CONFIDENCE'] ?? $found['CONFIDENCE'] ?? 0.7));
 }
 
 function recentWindow(
@@ -196,6 +213,10 @@ try {
     echo json_encode(['error' => $scopeMessage, 'educator_scope' => null]);
     exit;
 }
+// A listening period or saved view is a selection of the station's own detections.
+$shadowModelDb = ($_GET['model'] ?? null) === 'shadow' && !$educatorScopeProbe && $educatorScope === null
+    ? shadow_model_db($_SERVER)
+    : null;
 $educatorProfileForCache = educator_profile_state();
 $educatorCacheDisabled = !empty($educatorProfileForCache['valid'])
     && !empty($educatorProfileForCache['enabled']);
@@ -217,15 +238,19 @@ if (!file_exists($DB_PATH)) {
 
 try {
     // Must outlive the SQLite transaction (see detection-correction.php).
-    $correctionStream = $action === 'species' && !$educatorSavedRequest ? @fopen($DB_PATH, 'rb') : false;
+    $correctionStream = $action === 'species' && !$educatorSavedRequest && $shadowModelDb === null
+        ? @fopen($DB_PATH, 'rb')
+        : false;
     $correctionIdentity = $correctionStream ? fstat($correctionStream) : false;
     $db = new SQLite3($DB_PATH, SQLITE3_OPEN_READONLY);
     $db->busyTimeout(2000);
+    if ($shadowModelDb !== null) shadow_model_attach($db, $shadowModelDb);
     $db->exec('BEGIN');
     $educatorProbePayload = $educatorScopeProbe
         ? educator_scope_probe($db, $educatorScope)
         : null;
     if (!$educatorScopeProbe) educator_scope_detection_table($db, $educatorScope);
+    if ($shadowModelDb !== null) shadow_model_detections($db, shadowModelCutoff($CONF_PATH));
 } catch (Throwable $e) {
     if ($db instanceof SQLite3) {
         try { $db->exec('ROLLBACK'); } catch (Throwable $ignored) {}
@@ -256,6 +281,7 @@ function birdnetRespond(SQLite3 $db, ?array &$scope, array $payload): void {
             avian_is_direct_local_request($_SERVER)
                 && !educator_saved_scope_requested($_GET)
         );
+        if (($GLOBALS['shadowModelDb'] ?? null) !== null) $payload['model'] = 'shadow';
         $encoded = json_encode($payload, JSON_THROW_ON_ERROR);
         educator_store_test_hook('birdnet-before-commit');
         $db->exec('COMMIT');

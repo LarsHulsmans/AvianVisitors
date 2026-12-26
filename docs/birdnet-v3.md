@@ -97,8 +97,28 @@ per species and per day, with the clips of the disagreements to listen to.
 Marking those clips right or wrong is what turns the comparison into a verdict:
 neither model can grade itself. The marks are kept in the browser you use.
 
+### Looking at the website through the second model
+
+Once the comparison has data, the menu (station admins only) has a row
+**model: BirdNET 2.4**. Clicking it reloads the website with what V3.0 heard:
+the collage, the stats and the atlas then come from the comparison database
+instead of the station's detections. Clicking it again switches back.
+
+- The choice is kept in the browser you make it in. Every other visitor, the
+  frame and BirdWeather keep getting the station's own model.
+- A V3.0 candidate counts as a detection from the station's `CONFIDENCE` up.
+  To give V3.0 a cutoff of its own, add for example `SHADOW_CONFIDENCE=0.65`
+  to `/etc/birdnet/birdnet.conf`; it applies to the next page load.
+- The history starts when the comparison did, so totals and the atlas are
+  smaller than the station's.
+- A detection has a recording to play when the station saved a clip of the
+  same three seconds. The other clips are on the model test page.
+- A listening period or saved view of the educators always shows the station's
+  own detections.
+
 To stop, remove the `SHADOW_MODEL` line and restart `birdnet_analysis`. The
-database and clips stay until you delete `~/BirdSongs/Shadow`.
+database and clips stay until you delete `~/BirdSongs/Shadow`; the menu row
+stays with them.
 
 A failure in the second model is logged and never stops the normal analysis.
 On a Pi 4 the comparison adds about 6.5 seconds of work per 15-second

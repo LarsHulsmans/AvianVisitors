@@ -50,6 +50,7 @@ const scopeContext = {
   AUTOMATIC_EDUCATOR_SCOPE_ID: 'active',
   effectiveEducatorScope: { id: c1 },
   explicitEducatorScope: null,
+  websiteModel: '',
   encodeURIComponent,
 };
 vm.createContext(scopeContext);
@@ -74,6 +75,13 @@ assert.match(scopeContext.birdApiUrl('recent', { hours: 1000000 }, f1),
   new RegExp(`birdnet-api\\.php\\?action=recent&hours=1000000&edu=${f1}$`),
   'BirdNET requests carry the selected folder scope');
 assert.equal(scopeContext.appendEducatorScope('/stream', 'bad'), '/stream', 'invalid scope IDs are never emitted');
+scopeContext.websiteModel = 'shadow';
+assert.equal(scopeContext.birdApiUrl('recent', { hours: 24 }, ''),
+  './avian/api/birdnet-api.php?action=recent&hours=24&model=shadow',
+  'BirdNET requests ask for the second model once this browser has switched to it');
+assert.equal(scopeContext.birdApiUrl('scope-probe', {}, f1), `./avian/api/birdnet-api.php?action=scope-probe&edu=${f1}`,
+  'the scope probe keeps its exact two parameters');
+scopeContext.websiteModel = '';
 scopeContext.explicitEducatorScope = null;
 scopeContext.effectiveEducatorScope = { id: 'active', automatic: true };
 assert.equal(scopeContext.mediaApiUrl('recording', { detection: 71 }),
@@ -89,6 +97,7 @@ let persistedScopeReads = 0;
 let deferredScopeClears = 0;
 const deferredContext = {
   AUTOMATIC_EDUCATOR_SCOPE_ID: 'active',
+  websiteModel: '',
   EDUCATOR_SCOPE_KEY: 'scope',
   EDUCATOR_SCOPE_PARAM: 'edu',
   educatorScopesAuthorized: false,
@@ -3398,9 +3407,21 @@ assert.match(html, /id="adminScreen" aria-hidden="true" inert/,
   'the boot-time closed admin subtree is inert before JavaScript runs');
 assert.doesNotMatch(functionSource('menuItemMarkup'), /profile_epoch|profileEpoch|c_\[|f_\[/,
   'the fifth menu row never exposes a profile epoch or private entity identifier');
-const menuMarkupContext = { escHtml: String };
+const menuMarkupContext = { escHtml: String, websiteModel: '' };
 vm.createContext(menuMarkupContext);
 vm.runInContext(functionSource('menuItemMarkup'), menuMarkupContext);
+const modelMenuItem = {
+  label: 'model', href: '#', native: true, full: true, models: { main: 'BirdNET 2.4', shadow: 'BirdNET+ 3.0' },
+};
+assert.equal(menuMarkupContext.menuItemMarkup(modelMenuItem),
+  '<a class="full" href="#" data-website-model="shadow"><span>model: BirdNET 2.4'
+  + '<span class="l-hint">switch to BirdNET+ 3.0</span></span></a>',
+  'the model row names the station model and offers the second one');
+menuMarkupContext.websiteModel = 'shadow';
+assert.match(menuMarkupContext.menuItemMarkup(modelMenuItem),
+  /data-website-model="main"><span>model: BirdNET\+ 3\.0<span class="l-hint">switch to BirdNET 2\.4</,
+  'after switching, the model row names the second model and offers the way back');
+menuMarkupContext.websiteModel = '';
 assert.match(menuMarkupContext.menuItemMarkup({
   label: 'educators', href: '/#admin=educators', native: true, full: true,
 }), /^<a class="full" href="\/#admin=educators"><span>educators<\/span><\/a>$/,

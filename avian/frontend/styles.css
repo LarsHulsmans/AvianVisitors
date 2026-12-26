@@ -1087,6 +1087,7 @@
     letter-spacing: 0; color: var(--ink-soft); margin-top: 2px;
   }
   .menu-links a.full { grid-column: 1 / -1; }
+  .menu-links a[data-website-model] { text-align: center; }
 
   /* External BirdNET pages - small grid of cards */
   .menu-links {

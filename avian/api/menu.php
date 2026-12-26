@@ -14,6 +14,7 @@ header('Cache-Control: no-store');
 require_once __DIR__ . '/admin-auth.php';
 require_once __DIR__ . '/educator-state.php';
 require_once __DIR__ . '/educator-scope.php';
+require_once __DIR__ . '/shadow-model.php';
 
 $helperStat = @lstat('/usr/local/sbin/avian-admin-control');
 $installationRecovery = !is_array($helperStat)
@@ -170,9 +171,14 @@ if (!empty($educatorProfile['valid']) && !empty($educatorProfile['enabled'])) {
     ];
 }
 // Shown once a second model has been compared with the station's own (scripts/utils/shadow.py).
-$modelTestRoot = educator_configured_extracted_root($_SERVER);
-if ($modelTestRoot !== null && is_file(dirname($modelTestRoot) . '/Shadow/compare.db')) {
+$shadowModelDb = shadow_model_db($_SERVER);
+if ($shadowModelDb !== null) {
     $items[] = ['label' => 'model test', 'href' => '/avian/api/birdnet-api.php?action=model-compare', 'native' => false];
+    // Lets this browser show what the second model heard; the page sends &model=shadow to birdnet-api.php.
+    $shadowModelNames = shadow_model_names($shadowModelDb);
+    if ($shadowModelNames !== null) {
+        $items[] = ['label' => 'model', 'href' => '#', 'native' => true, 'full' => true, 'models' => $shadowModelNames];
+    }
 }
 echo json_encode([
     'items' => $items,
