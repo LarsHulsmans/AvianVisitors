@@ -1045,6 +1045,10 @@
   // default. It behaves as a 24-hour window everywhere except that the
   // detections are fetched with today=1. The frame sets its own window.
   var storedWindow = readLS('bird:window', window.__avianFrameCapture ? '24' : 'today');
+  // A window this browser remembers but the picker no longer offers (1H, 12H).
+  if (!window.__avianFrameCapture && storedWindow !== 'today' && !winBtns.some(function (b) {
+    return b.dataset.today !== '1' && b.dataset.h === storedWindow;
+  })) storedWindow = 'today';
   var currentToday = storedWindow === 'today';
   var currentHours = currentToday ? 24 : (+storedWindow || 24);
   function windowToday() { return currentToday && !educatorScopeId(); }
@@ -3743,7 +3747,7 @@
   }
   // Human label for the current time-window picker selection - replaces
   // a bare "window" with the span it actually covers. Thresholds match
-  // the winPick buttons (1H / 12H / TODAY / 24H / 7D / ALL).
+  // the winPick buttons (TODAY / 24H / 7D / ALL).
   function windowLabel(h, windowData) {
     if (windowData && windowData.midnight_clamped) return 'since midnight';
     if (h <= 1) return 'this hour';
