@@ -55,7 +55,8 @@ async function postForm(form, submitter) {
   if (submitter && submitter.name) data.append(submitter.name, submitter.value);
   const options = { method: 'POST', headers: { 'X-Requested-With': 'fetch' } };
   options.body = isUpload ? data : new URLSearchParams(data);
-  const response = await fetch(form.action, options);
+  // Not form.action: the save buttons are named "action" and shadow it.
+  const response = await fetch(form.getAttribute('action'), options);
   let payload = {};
   try { payload = await response.json(); } catch (error) { /* non-JSON answer */ }
   if (!response.ok || payload.ok === false) {
